@@ -1,0 +1,31 @@
+# Navidrome music-streaming server, rendered from roles/navidrome. A single Go
+# container with an embedded SQLite DB. Music library + DB live on the DEDICATED
+# nvme disk mounted at /srv/navidrome (see CLAUDE.md disk-layout note). The music
+# folder is bind-mounted READ-ONLY (Navidrome only reads it); the data folder holds
+# the DB + cache. Runs as {{ navidrome_puid }}:{{ navidrome_pgid }}; the published
+# port binds to the LAN IP only.
+services:
+  {{ navidrome_container_name }}:
+    image: {{ navidrome_image }}:{{ navidrome_image_version }}
+    container_name: {{ navidrome_container_name }}
+    restart: {{ navidrome_restart_policy }}
+    user: "{{ navidrome_puid }}:{{ navidrome_pgid }}"
+    ports:
+      - "{{ navidrome_host_ip }}:{{ navidrome_port }}:4533"
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_SCANNER_SCHEDULE: "{{ navidrome_scan_schedule }}"
+      ND_LOGLEVEL: "{{ navidrome_log_level }}"
+      ND_SESSIONTIMEOUT: "{{ navidrome_session_timeout }}"
+      TZ: "{{ navidrome_tz }}"
+{% if navidrome_encryption_key | length > 0 %}
+      ND_PASSWORDENCRYPTIONKEY: "{{ navidrome_encryption_key }}"
+{% endif %}
+    volumes:
+      - "{{ navidrome_music_dir }}:/music:ro"
+      - "{{ navidrome_data_dir }}:/data"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ navidrome_mem_limit }}
+    pids_limit: {{ navidrome_pids_limit }}

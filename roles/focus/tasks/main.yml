@@ -1,0 +1,57 @@
+---
+# tasks file for focus
+
+- name: Create focus directory in {{ focus_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ focus_docker_compose_dir }}"
+    state: directory
+    owner: "{{ focus_file_owner }}"
+    group: "{{ focus_file_group }}"
+    mode: "{{ focus_file_mode }}"
+
+# Persistent state (curated list + live session end-time). The container runs as
+# root, so root ownership on the host is correct — no PUID/uid-flap dance here.
+- name: Create focus data directory
+  ansible.builtin.file:
+    path: "{{ focus_docker_compose_dir }}/data"
+    state: directory
+    owner: "{{ focus_file_owner }}"
+    group: "{{ focus_file_group }}"
+    mode: "{{ focus_file_mode }}"
+
+# The app is a single file bind-mounted into the container. Copy it BEFORE the
+# compose deploy so Docker doesn't auto-create the bind source as a directory. It's
+# a SINGLE-FILE mount, so a content change writes a new inode the running container
+# can't see (the Traefik/mosquitto inode trap) — hence the scoped restart handler.
+- name: Install focus app
+  ansible.builtin.copy:
+    src: app.py
+    dest: "{{ focus_docker_compose_dir }}/app.py"
+    owner: "{{ focus_file_owner }}"
+    group: "{{ focus_file_group }}"
+    mode: "{{ focus_file_mode }}"
+  notify: Restart focus
+
+# focus.env is referenced as an env_file, so a content change is part of the compose
+# project config and the deploy task recreates the container — no handler needed here.
+- name: Render focus environment file
+  ansible.builtin.template:
+    src: focus.env.j2
+    dest: "{{ focus_docker_compose_dir }}/focus.env"
+    owner: "{{ focus_file_owner }}"
+    group: "{{ focus_file_group }}"
+    mode: "{{ focus_file_mode }}"
+
+- name: Create focus docker-compose file
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ focus_docker_compose_dir }}/compose.yaml"
+    owner: "{{ focus_file_owner }}"
+    group: "{{ focus_file_group }}"
+    mode: "{{ focus_file_mode }}"
+
+- name: Deploy focus stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ focus_docker_compose_dir }}"
+    state: present
+    pull: missing

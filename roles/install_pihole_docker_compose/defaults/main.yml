@@ -1,0 +1,82 @@
+---
+# defaults file for install-pihole-docker-compose
+
+pihole_container_name: pihole
+
+pihole_container_image: pihole/pihole
+
+# NOTE: pin to a specific tag for reproducibility. Mind that Pi-hole v6 renamed
+# several env vars (e.g. WEBPASSWORD -> FTLCONF_webserver_api_password); make sure
+# the compose template matches whichever tag you pick.
+# renovate: datasource=docker depName=pihole/pihole
+pihole_container_image_version: "2026.07.2"
+
+pihole_container_restart_policy: unless-stopped
+pihole_timezone: UTC
+
+# --- Web UI port ----------------------------------------------------------
+# Pi-hole uses host networking (see the compose template): DNS on host port 53,
+# web UI on this port. The default is 80, which now COLLIDES with Traefik (the
+# reverse proxy owns host :80 to route by hostname) — so keep the UI off :80.
+# This is FTL's `webserver.port` string (o = optional bind, s = TLS) and mirrors
+# the value already live on the host, so applying it is a no-op. Traefik routes
+# `http://pihole/` to this host's :8080 (see roles/traefik).
+pihole_webserver_port: "8080o,4443os,[::]:8080o,[::]:4443os"
+
+# --- Local DNS records ----------------------------------------------------
+# The "Local DNS records" UI page (domain -> IP) served to every client using
+# Pi-hole as resolver. In Pi-hole v6 these live in pihole.toml's `dns.hosts`
+# array; we manage them from this repo via the FTLCONF_dns_hosts env var.
+# NOTE: values set via FTLCONF_* are READ-ONLY in the web UI (shown as "set by
+# environment variable") — the repo is the source of truth. Per-entry format is
+# "IP domain". All names point at this host so Traefik (host :80) can route them
+# to the right service by hostname. The suffix comes from the shared `homelab_domain`
+# var (group_vars/all/vars.yml); `traefik_routes` derives the SAME names from it, so
+# the two lists stay in sync automatically.
+pihole_dns_target_ip: "{{ homelab_host_ip }}"
+pihole_dns_records:
+  # Local .home records (plain HTTP)
+  - "{{ pihole_dns_target_ip }} homelab.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} pihole.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} beszel.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} frigate.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} securo.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} litellm.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} miniflux.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} grocy.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} homebox.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} focus.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} traefik.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} hermes.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} homeassistant.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} opencve.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} navidrome.{{ homelab_domain }}"
+  - "{{ pihole_dns_target_ip }} opencloud.{{ homelab_domain }}"
+
+  # Public domain records (HTTPS via Let's Encrypt wildcard)
+  # All services are also accessible via {{ public_domain }} (split-horizon DNS,
+  # resolves locally to the LAN host IP). Traefik handles HTTPS with a wildcard cert.
+  - "{{ pihole_dns_target_ip }} pihole.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} beszel.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} frigate.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} securo.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} litellm.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} miniflux.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} grocy.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} homebox.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} focus.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} hermes.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} homeassistant.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} opencve.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} navidrome.{{ public_domain }}"
+  - "{{ pihole_dns_target_ip }} opencloud.{{ public_domain }}"
+
+# Admin password — pulled from the encrypted vault (group_vars/all/vault.yml).
+pihole_web_admin_password: ""
+
+pihole_docker_compose_dir: /srv/pihole
+
+# File ownership and permissions
+pihole_file_owner: root
+pihole_file_group: admin
+pihole_file_mode: '0771'

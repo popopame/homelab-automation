@@ -1,0 +1,102 @@
+---
+# tasks file for home-assistant-install
+
+- name: Create home-assistant directory in {{ home_assistant_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ home_assistant_docker_compose_dir }}"
+    state: directory
+    owner: "{{ home_assistant_file_owner }}"
+    group: "{{ home_assistant_file_group }}"
+    mode: "{{ home_assistant_file_mode }}"
+
+- name: Create home-assistant config directory
+  ansible.builtin.file:
+    path: "{{ home_assistant_docker_compose_dir }}/config"
+    state: directory
+    owner: "{{ home_assistant_file_owner }}"
+    group: "{{ home_assistant_file_group }}"
+    mode: "{{ home_assistant_file_mode }}"
+
+- name: Create mosquitto config directory
+  ansible.builtin.file:
+    path: "{{ home_assistant_docker_compose_dir }}/mqtt-config"
+    state: directory
+    owner: "{{ home_assistant_file_owner }}"
+    group: "{{ home_assistant_file_group }}"
+    mode: "{{ home_assistant_file_mode }}"
+
+- name: Create mosquitto data directory (owned by the mosquitto uid)
+  ansible.builtin.file:
+    path: "{{ home_assistant_docker_compose_dir }}/mqtt-data"
+    state: directory
+    owner: "1883"
+    group: "1883"
+    mode: '0755'
+
+- name: Create the iot docker network (used by the mqtt container)
+  community.docker.docker_network:
+    name: iot
+    state: present
+
+- name: Create home-assistant docker-compose file
+  ansible.builtin.template:
+    src: home-assistant-docker-compose.j2
+    dest: "{{ home_assistant_docker_compose_dir }}/compose.yaml"
+    owner: "{{ home_assistant_file_owner }}"
+    group: "{{ home_assistant_file_group }}"
+    mode: "{{ home_assistant_file_mode }}"
+
+# The eclipse-mosquitto entrypoint chowns its mounted config to uid 1883, so we
+# intentionally do NOT manage owner/group here (doing so caused a perpetual
+# change + restart loop). Only content/mode are reconciled.
+- name: Create mosquitto config file
+  ansible.builtin.template:
+    src: mosquitto.conf
+    dest: "{{ home_assistant_docker_compose_dir }}/mqtt-config/mosquitto.conf"
+    mode: "{{ home_assistant_file_mode }}"
+  notify: Restart mqtt
+
+# Home Assistant only accepts reverse-proxied requests when the proxy's source
+# address is trusted in its `http:` config — anything else gets 400 Bad Request.
+# HA runs on the host network, so the source it sees is Traefik's CONTAINER IP:
+# we trust traefik_docker_subnet (group_vars), which the Traefik compose pins its
+# bridge to, so the two can't drift. configuration.yaml is created by HA itself
+# on first boot and hand-managed beyond this block, so we EDIT it (blockinfile),
+# never template it. On a fresh install the file doesn't exist until HA has
+# booted once — the stat guard skips these tasks and the next run converges.
+- name: Check that Home Assistant has written its configuration.yaml
+  ansible.builtin.stat:
+    path: "{{ home_assistant_docker_compose_dir }}/config/configuration.yaml"
+  register: home_assistant_config_file
+
+# One-time cleanup: an old hand-managed copy of the http block sat right above
+# the managed one, and duplicate top-level keys are fatal to HA's config parse.
+# Matches ONLY an unmarked block immediately preceding the BEGIN marker, so it
+# is a no-op once converged. Safe to delete after it has applied everywhere.
+- name: Remove legacy duplicate http block above the managed one
+  ansible.builtin.replace:
+    path: "{{ home_assistant_docker_compose_dir }}/config/configuration.yaml"
+    regexp: '^http:\n(?:[ \t]+\S.*\n)+(?=# BEGIN ANSIBLE MANAGED - HTTP CONFIG)'
+  when: home_assistant_config_file.stat.exists
+  notify: Restart home-assistant
+
+- name: Trust the Traefik subnet in Home Assistant's http config
+  ansible.builtin.blockinfile:
+    path: "{{ home_assistant_docker_compose_dir }}/config/configuration.yaml"
+    marker: '# {mark} ANSIBLE MANAGED - HTTP CONFIG'
+    block: |
+      http:
+        ip_ban_enabled: true
+        login_attempts_threshold: 5
+        server_port: 8123
+        use_x_forwarded_for: true
+        trusted_proxies:
+          - {{ traefik_docker_subnet }}
+  when: home_assistant_config_file.stat.exists
+  notify: Restart home-assistant
+
+- name: Deploy home-assistant stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ home_assistant_docker_compose_dir }}"
+    state: present
+    pull: missing

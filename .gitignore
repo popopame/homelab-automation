@@ -1,0 +1,37 @@
+# Ansible secrets and production inventory
+.vault_pass
+**/vault.yml
+!**/vault.yml.example
+inventory/*
+!inventory/example/
+!inventory/example/**
+host_vars/
+group_vars/
+*.pem
+*.key
+id_*
+
+# OpenTofu state, plans, local inputs and provider caches
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log
+
+# Private/local agent and environment configuration
+.mcp.json
+.codex/
+.claude/
+.env
+.env.*
+!.env.example
+.public-safety-denylist
+
+# Runtime/cache artifacts
+.ansible/
+__pycache__/
+*.py[cod]
+.DS_Store
+.apply-ref

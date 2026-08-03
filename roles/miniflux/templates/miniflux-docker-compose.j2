@@ -1,0 +1,58 @@
+# Miniflux RSS reader (app + Postgres) plus an MCP bridge, rendered from
+# roles/miniflux. The app reaches Postgres over the compose network by container
+# name — the DB port is intentionally NOT published (like roles/litellm). The MCP
+# bridge reaches the app the same way and re-exposes the (stdio-only) Miniflux MCP
+# server as a streamable-HTTP endpoint on {{ miniflux_mcp_port }}{{ miniflux_mcp_path }}
+# for Hermes/agent and Codex. Both published ports bind to the LAN IP only.
+services:
+  {{ miniflux_container_name }}:
+    image: {{ miniflux_image }}:{{ miniflux_image_version }}
+    container_name: {{ miniflux_container_name }}
+    restart: {{ miniflux_restart_policy }}
+    ports:
+      - "{{ miniflux_host_ip }}:{{ miniflux_port }}:8080"
+    environment:
+      DATABASE_URL: "postgres://{{ miniflux_db_user }}:{{ miniflux_db_password }}@{{ miniflux_db_container_name }}:5432/{{ miniflux_db_name }}?sslmode=disable"
+      RUN_MIGRATIONS: "1"
+      CREATE_ADMIN: "1"
+      ADMIN_USERNAME: "{{ miniflux_admin_username }}"
+      ADMIN_PASSWORD: "{{ miniflux_admin_password }}"
+      BASE_URL: "{{ miniflux_base_url }}"
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      {{ miniflux_db_container_name }}:
+        condition: service_healthy
+
+  {{ miniflux_db_container_name }}:
+    image: {{ miniflux_db_image }}:{{ miniflux_db_image_version }}
+    container_name: {{ miniflux_db_container_name }}
+    restart: {{ miniflux_restart_policy }}
+    environment:
+      POSTGRES_DB: "{{ miniflux_db_name }}"
+      POSTGRES_USER: "{{ miniflux_db_user }}"
+      POSTGRES_PASSWORD: "{{ miniflux_db_password }}"
+    volumes:
+      - {{ miniflux_docker_compose_dir }}/postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ miniflux_db_user }} -d {{ miniflux_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  {{ miniflux_mcp_container_name }}:
+    image: {{ miniflux_mcp_image }}:{{ miniflux_mcp_image_version }}
+    container_name: {{ miniflux_mcp_container_name }}
+    restart: {{ miniflux_restart_policy }}
+    ports:
+      - "{{ miniflux_host_ip }}:{{ miniflux_mcp_port }}:8080"
+    environment:
+      MINIFLUX_URL: "{{ miniflux_mcp_internal_url }}"
+      MINIFLUX_USERNAME: "{{ miniflux_admin_username }}"
+      MINIFLUX_PASSWORD: "{{ miniflux_admin_password }}"
+    depends_on:
+      {{ miniflux_container_name }}:
+        condition: service_healthy

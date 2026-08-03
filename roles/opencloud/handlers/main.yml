@@ -1,0 +1,7 @@
+---
+# handlers file for opencloud
+#
+# No handler needed: OpenCloud is configured via env + the init-generated
+# opencloud.yaml, which the CONTAINER writes into its config volume — the role never
+# templates a bind-mounted config file. Image/env/compose changes are reconciled by
+# the "Deploy opencloud stack" task (docker_compose_v2 state: present).

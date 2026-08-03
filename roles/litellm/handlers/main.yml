@@ -1,0 +1,14 @@
+---
+# handlers file for litellm
+#
+# A compose change (image, ports, env / secrets) is already reconciled by the
+# "Deploy litellm stack" task (docker_compose_v2 state: present), so the compose
+# template gets no notify. This handler exists ONLY for the bind-mounted
+# config.yaml, whose content changes compose can't detect — and it restarts only
+# the litellm service.
+- name: Restart litellm
+  community.docker.docker_compose_v2:
+    project_src: "{{ litellm_docker_compose_dir }}"
+    state: restarted
+    services:
+      - litellm

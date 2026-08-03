@@ -1,0 +1,22 @@
+---
+# handlers file for home-assistant-install
+
+# A compose change is already reconciled by the "Deploy ... stack" task
+# (docker_compose_v2 state: present), so it needs no handler. This handler exists
+# only for changes to the bind-mounted mosquitto.conf, which compose can't detect —
+# and it restarts ONLY the mqtt service, not Home Assistant.
+- name: Restart mqtt
+  community.docker.docker_compose_v2:
+    project_src: "{{ home_assistant_docker_compose_dir }}"
+    state: restarted
+    services:
+      - mqtt
+
+# configuration.yaml is read only at startup, so changes to the Ansible-managed
+# http block (trusted_proxies) need a restart — scoped to home-assistant only.
+- name: Restart home-assistant
+  community.docker.docker_compose_v2:
+    project_src: "{{ home_assistant_docker_compose_dir }}"
+    state: restarted
+    services:
+      - home-assistant

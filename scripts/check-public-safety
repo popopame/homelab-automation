@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo_root"
+
+fail() {
+  printf '%s\n' "public-safety: $*" >&2
+  exit 1
+}
+
+tracked=$(mktemp)
+trap 'rm -f "$tracked"' EXIT HUP INT TERM
+git ls-files >"$tracked"
+
+if grep -E '(^|/)(vault\.yml|terraform\.tfstate([^/]*|$)|\.mcp\.json|\.codex(/|$)|\.claude(/|$)|\.env([^/]*|$)|[^/]*\.tfvars(\.json)?|[^/]*\.(pem|key))$' "$tracked" >/dev/null; then
+  fail "a forbidden private/state path is present in the Git index"
+fi
+
+if git grep -nEI '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' -- . ':!scripts/check-public-safety' >/dev/null; then
+  fail "UUID-like identifier found"
+fi
+
+if git grep -nE "[0-9]{17,20}" -- . ':!scripts/check-public-safety' >/dev/null; then
+  fail "long platform/user identifier found"
+fi
+
+if git grep -nE '^[[:space:]]*(public_key|private_key):.*[A-Za-z0-9+/]{40,}={0,2}' -- . >/dev/null; then
+  fail "key-like role value found"
+fi
+
+if git grep -nEI '(-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|https://discord(app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+|Bearer[[:space:]]+[A-Za-z0-9._-]{24,})' -- . ':!scripts/check-public-safety' >/dev/null; then
+  fail "high-confidence secret pattern found"
+fi
+
+# A private wrapper can pass its newline-delimited list of known live identifiers.
+# This keeps those identifiers out of public source while still blocking regression.
+if [ -n "${HOMELAB_DENYLIST:-}" ]; then
+  [ -f "$HOMELAB_DENYLIST" ] || fail "HOMELAB_DENYLIST does not name a file"
+  while IFS= read -r identifier; do
+    case "$identifier" in ''|'#'*) continue ;; esac
+    if git grep -F -n -- "$identifier" >/dev/null 2>&1; then
+      fail "known live identifier found (matched private denylist)"
+    fi
+  done <"$HOMELAB_DENYLIST"
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --no-banner --redact --exit-code 1 .
+fi
+
+printf '%s\n' "public-safety: OK"

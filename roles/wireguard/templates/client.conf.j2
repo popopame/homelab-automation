@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/wireguard) — client config for "{{ item.name }}".
+# Import into the WireGuard app (file or QR code — see the role README).
+[Interface]
+PrivateKey = {{ item.private_key }}
+Address = {{ item.ip }}/32
+DNS = {{ wireguard_client_dns }}
+
+[Peer]
+PublicKey = {{ wireguard_server_public_key }}
+Endpoint = {{ wireguard_endpoint }}:{{ wireguard_port }}
+AllowedIPs = {{ wireguard_client_allowed_ips }}
+PersistentKeepalive = {{ wireguard_client_keepalive }}

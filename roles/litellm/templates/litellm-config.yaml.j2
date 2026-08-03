@@ -1,0 +1,26 @@
+# Managed by Ansible (roles/litellm) — edit the role, not this file on the host.
+# Provider API keys are read from the container environment (os.environ/*, set in
+# compose.yaml from the vault), so this file carries NO secrets.
+model_list:
+{% for m in litellm_models %}
+  - model_name: {{ m.model_name }}
+    litellm_params:
+      model: {{ m.litellm_model }}
+      api_key: os.environ/{{ m.api_key_env | default('MISTRAL_API_KEY') }}
+{% endfor %}
+
+litellm_settings:
+  # Strip Hermes-internal message metadata (timestamp/message_id/…) before the
+  # provider call — api.mistral.ai strictly rejects unknown message fields
+  # (HTTP 422 extra_forbidden). See custom_callbacks.py; upstream
+  # hermes-agent#48523.
+  callbacks: custom_callbacks.proxy_handler_instance
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+{% if litellm_alert_webhook | length > 0 %}
+  # Budget alarms (85% / 95% / budget crossed) to the webhook in
+  # SLACK_WEBHOOK_URL (a Discord webhook on its /slack endpoint — see compose).
+  alerting: ["slack"]
+  alert_types: {{ litellm_alert_types | to_json }}
+{% endif %}

@@ -1,0 +1,7 @@
+---
+# handlers file for navidrome
+#
+# No handler needed: Navidrome has no bind-mounted config FILE the compose can't see
+# — it's configured entirely via env and stores everything under /data. Image/env
+# changes are reconciled by the "Deploy navidrome stack" task (docker_compose_v2
+# state: present), which recreates the container when the compose definition changes.

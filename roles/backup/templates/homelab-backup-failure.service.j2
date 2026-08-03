@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/backup) — do not edit on the host.
+#
+# OnFailure= handler for homelab-backup.service. A silently-failing backup is the
+# #1 DR trap (DISASTER-RECOVERY.md §1.5): without this, a crashed run just waits
+# for the healthchecks grace period to lapse. This pings /fail immediately AND
+# ships the tail of the journal, so the alert says what broke, not just "late".
+[Unit]
+Description=Report homelab backup failure to the dead-man's switch
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'journalctl -u homelab-backup.service -n 50 --no-pager | curl -fsS -m 15 --retry 3 --data-binary @- "{{ backup_healthchecks_url }}/fail" >/dev/null || true'

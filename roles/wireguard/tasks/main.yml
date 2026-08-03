@@ -1,0 +1,70 @@
+---
+# tasks file for wireguard
+
+- name: Assert the WireGuard inputs are present
+  ansible.builtin.assert:
+    that:
+      - wireguard_endpoint | length > 0
+      - wireguard_server_private_key | length > 0
+      - wireguard_peers | rejectattr('private_key') | list | length == 0
+    fail_msg: >-
+      Missing WireGuard endpoint, server private key, or peer private keys.
+
+- name: Create wireguard directory in {{ wireguard_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ wireguard_docker_compose_dir }}"
+    state: directory
+    owner: "{{ wireguard_file_owner }}"
+    group: "{{ wireguard_file_group }}"
+    mode: "{{ wireguard_file_mode }}"
+
+# The config/ subtree is owned by the container's PUID/PGID, not root:admin —
+# the lsio entrypoint chowns /config at startup, so any other owner here would
+# flap every apply (same uid trap as mosquitto/postgres/hermes in CLAUDE.md).
+- name: Create wireguard config directories (container-owned)
+  ansible.builtin.file:
+    path: "{{ wireguard_docker_compose_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ wireguard_puid }}"
+    group: "{{ wireguard_pgid }}"
+    mode: '0755'
+  loop:
+    - config
+    - config/wg_confs
+    - config/clients
+
+- name: Render the wg0.conf server config
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "{{ wireguard_docker_compose_dir }}/config/wg_confs/wg0.conf"
+    owner: "{{ wireguard_puid }}"
+    group: "{{ wireguard_pgid }}"
+    mode: '0600'
+  notify: Restart wireguard
+
+# Ready-to-import client configs (copy to a client device or QR-scan from a
+# mobile client). Not read by the server, so no handler.
+- name: Render the peer client configs
+  ansible.builtin.template:
+    src: client.conf.j2
+    dest: "{{ wireguard_docker_compose_dir }}/config/clients/{{ item.name }}.conf"
+    owner: "{{ wireguard_puid }}"
+    group: "{{ wireguard_pgid }}"
+    mode: '0600'
+  loop: "{{ wireguard_peers }}"
+  loop_control:
+    label: "{{ item.name }}"   # keep private keys out of the task output
+
+- name: Create wireguard docker-compose file
+  ansible.builtin.template:
+    src: wireguard-docker-compose.j2
+    dest: "{{ wireguard_docker_compose_dir }}/compose.yaml"
+    owner: "{{ wireguard_file_owner }}"
+    group: "{{ wireguard_file_group }}"
+    mode: "{{ wireguard_file_mode }}"
+
+- name: Deploy wireguard stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ wireguard_docker_compose_dir }}"
+    state: present
+    pull: missing

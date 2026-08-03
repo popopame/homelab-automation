@@ -1,0 +1,50 @@
+# Traefik v3 reverse proxy — rendered by the `traefik` Ansible role.
+# Fronts the homelab web UIs on host :{{ traefik_http_port }} and routes by Host
+# header to each backend over the host's LAN IP (cross-stack: every other service
+# is a separate compose project). Uses the FILE provider only — the Docker socket
+# is deliberately NOT mounted (no container needs root-equivalent socket access).
+# Docs: https://doc.traefik.io/traefik/
+services:
+  traefik:
+    image: {{ traefik_image }}:{{ traefik_image_version }}
+    container_name: {{ traefik_container_name }}
+    restart: {{ traefik_restart_policy }}
+    ports:
+      - "{{ traefik_http_port }}:{{ traefik_http_port }}"
+{% if traefik_acme_enabled %}
+      - "{{ traefik_https_port }}:{{ traefik_https_port }}"
+{% endif %}
+{% if traefik_acme_enabled %}
+    environment:
+      # Gandi LiveDNS PAT for the ACME DNS-01 challenge. lego reads this EXACT var name;
+      # keep it in sync with dnsChallenge.provider: gandiv5 in traefik.yml. From the vault.
+      GANDIV5_PERSONAL_ACCESS_TOKEN: "{{ traefik_gandi_pat }}"
+{% endif %}
+    volumes:
+      # Mount the whole config DIR, not the individual files. Ansible rewrites these
+      # configs atomically (temp file + rename = NEW inode), and a single-file bind
+      # mount pins the container to the OLD, now-unlinked inode — so re-renders never
+      # reach Traefik and the file provider's `watch` can't see them (you get stale
+      # routers / 404s). A directory mount resolves files by name on each read, so
+      # updated configs are picked up and dynamic.yml hot-reloads correctly.
+      - {{ traefik_docker_compose_dir }}:/etc/traefik:ro
+{% if traefik_acme_enabled %}
+      # Persist issued certs (acme.json). A NAMED volume so Traefik owns it at mode
+      # 0600 (ACME requires that) and the read-only config-dir mount above is untouched.
+      - traefik-acme:/acme
+{% endif %}
+
+# Pin the default bridge subnet: Home Assistant's trusted_proxies must cover the
+# SOURCE address HA sees, which is Traefik's container IP on this network (HA is
+# host-net, so no NAT rewrites it). Both sides derive from traefik_docker_subnet
+# (group_vars) so a network recreation can't silently break proxied HA access.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: {{ traefik_docker_subnet }}
+{% if traefik_acme_enabled %}
+
+volumes:
+  traefik-acme:
+{% endif %}

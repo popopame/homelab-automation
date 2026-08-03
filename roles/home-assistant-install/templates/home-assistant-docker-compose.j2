@@ -1,0 +1,39 @@
+networks:
+  iot:
+    external: true
+
+services:
+  home-assistant:
+    container_name: {{ home_assistant_container_name }}
+    image: {{ home_assistant_container_image }}:{{ home_assistant_container_image_version }}
+    restart: {{ home_assistant_container_restart_policy }}
+    network_mode: "host"
+    privileged: true
+{% if home_assistant_devices | length > 0 %}
+    devices:
+{% for device in home_assistant_devices %}
+      - {{ device }}
+{% endfor %}
+{% endif %}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - {{ home_assistant_docker_compose_dir }}/config:/config
+      - /run/dbus:/run/dbus
+    environment:
+      TZ: '{{ home_assistant_timezone }}'
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+  mqtt:
+    container_name: mqtt
+    image: {{ mqtt_container_image }}:{{ mqtt_container_image_version }}
+    networks:
+      - iot
+    ports:
+      - "{{ mqtt_container_port }}:{{ mqtt_container_port }}"
+    volumes:
+      - {{ home_assistant_docker_compose_dir }}/mqtt-data:/mosquitto/data
+      - {{ home_assistant_docker_compose_dir }}/mqtt-config/mosquitto.conf:/mosquitto/config/mosquitto.conf
+    environment:
+      TZ: '{{ home_assistant_timezone }}'
+    restart: {{ mqtt_container_restart_policy }}

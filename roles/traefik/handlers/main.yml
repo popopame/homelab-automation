@@ -1,0 +1,14 @@
+---
+# handlers file for traefik
+#
+# Only the STATIC config (traefik.yml) needs this: Traefik reads it once at startup,
+# so a change requires a restart. The dynamic.yml is watched/hot-reloaded by the file
+# provider and intentionally has no handler. A compose-file change is reconciled by
+# the "Deploy traefik stack" task (docker_compose_v2 state: present), so it has none
+# either — matching the repo convention.
+- name: Restart traefik
+  community.docker.docker_compose_v2:
+    project_src: "{{ traefik_docker_compose_dir }}"
+    state: restarted
+    services:
+      - traefik          # compose service name (literal in the compose template)

@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# OpenCVE Django settings (bind-mounted read-only over
+# /app/opencve/web/opencve/conf/settings.py). Upstream's settings.py.example is only
+# `from opencve.conf.base import *`; we keep that and APPEND the reverse-proxy / HTTPS
+# overrides OpenCVE's base.py lacks, so login works behind Traefik.
+from opencve.conf.base import *  # noqa
+
+# Behind Traefik (TLS terminated at the proxy) -> nginx (http) -> gunicorn (http).
+# Trust the proxy's X-Forwarded-Proto so request.is_secure() is correct, and trust
+# the forwarded Host. Without this, Django's CSRF Origin check rejects HTTPS logins
+# (base.py sets ALLOWED_HOSTS = ["*"] but defines no CSRF_TRUSTED_ORIGINS).
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = True
+CSRF_TRUSTED_ORIGINS = {{ opencve_csrf_trusted_origins | to_json }}

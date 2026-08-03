@@ -1,0 +1,52 @@
+---
+
+- name: Base server provisioning
+  hosts: homelab
+  tags: base
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    # Opt-in only: a full dist-upgrade on a live host is disruptive, so it is
+    # tagged `never` and runs solely when you ask: --tags upgrade
+    - name: Upgrade all packages (opt-in)
+      ansible.builtin.apt:
+        upgrade: dist
+        autoremove: true
+        autoclean: true
+      tags:
+        - upgrade
+        - never
+
+    - name: Install base utilities
+      ansible.builtin.apt:
+        name:
+          - htop
+          - net-tools
+        state: present
+
+    - name: Ensure /srv directory exists
+      ansible.builtin.file:
+        path: /srv
+        state: directory
+        mode: '0755'
+
+    - name: Ensure admin group exists
+      ansible.builtin.group:
+        name: admin
+        state: present
+
+    - name: Add users to admin group
+      ansible.builtin.user:
+        name: "{{ item }}"
+        groups: admin
+        append: true
+      loop: "{{ admin_users }}"
+
+- name: Install Docker
+  hosts: homelab
+  tags: docker
+  roles:
+    - docker_install

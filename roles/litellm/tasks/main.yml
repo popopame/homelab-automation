@@ -1,0 +1,59 @@
+---
+# tasks file for litellm
+
+- name: Create litellm directory in {{ litellm_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ litellm_docker_compose_dir }}"
+    state: directory
+    owner: "{{ litellm_file_owner }}"
+    group: "{{ litellm_file_group }}"
+    mode: "{{ litellm_file_mode }}"
+
+- name: Create litellm docker-compose file
+  ansible.builtin.template:
+    src: litellm-docker-compose.j2
+    dest: "{{ litellm_docker_compose_dir }}/compose.yaml"
+    owner: "{{ litellm_file_owner }}"
+    group: "{{ litellm_file_group }}"
+    mode: "{{ litellm_file_mode }}"
+
+# Bind-mounted proxy config. compose can't see its content change, so a change here
+# notifies the handler to restart only the litellm service (see handlers/main.yml).
+- name: Create litellm config file
+  ansible.builtin.template:
+    src: litellm-config.yaml.j2
+    dest: "{{ litellm_docker_compose_dir }}/config.yaml"
+    owner: "{{ litellm_file_owner }}"
+    group: "{{ litellm_file_group }}"
+    mode: "{{ litellm_config_file_mode }}"
+  notify: Restart litellm
+
+# Message-metadata scrubber (see the file's header): bind-mounted next to the
+# config; loaded via litellm_settings.callbacks. Same restart-on-change pattern
+# as config.yaml.
+- name: Install litellm custom callbacks (message metadata scrubber)
+  ansible.builtin.copy:
+    src: custom_callbacks.py
+    dest: "{{ litellm_docker_compose_dir }}/custom_callbacks.py"
+    owner: "{{ litellm_file_owner }}"
+    group: "{{ litellm_file_group }}"
+    mode: "{{ litellm_config_file_mode }}"
+  notify: Restart litellm
+
+# Pre-create the DB data dir owned by the postgres uid (0700, as postgres requires).
+# Same trap as mosquitto: if we left it root-owned, the container would chown it and
+# Ansible would "correct" it back every run — a flap. Owning it up front avoids that.
+- name: Create litellm postgres data directory (owned by the postgres uid)
+  ansible.builtin.file:
+    path: "{{ litellm_docker_compose_dir }}/postgres-data"
+    state: directory
+    owner: "{{ litellm_db_uid }}"
+    group: "{{ litellm_db_uid }}"
+    mode: '0700'
+  when: litellm_enable_db
+
+- name: Deploy litellm stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ litellm_docker_compose_dir }}"
+    state: present
+    pull: missing

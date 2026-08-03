@@ -1,0 +1,24 @@
+---
+# tasks file for install-pihole-docker-compose
+
+- name: Create pi-hole folder in {{ pihole_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ pihole_docker_compose_dir }}"
+    state: directory
+    owner: "{{ pihole_file_owner }}"
+    group: "{{ pihole_file_group }}"
+    mode: "{{ pihole_file_mode }}"
+
+- name: Create pi-hole docker-compose file
+  ansible.builtin.template:
+    src: pi-hole-docker-compose.yaml.j2
+    dest: "{{ pihole_docker_compose_dir }}/compose.yaml"
+    owner: "{{ pihole_file_owner }}"
+    group: "{{ pihole_file_group }}"
+    mode: "{{ pihole_file_mode }}"
+
+- name: Deploy pi-hole stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ pihole_docker_compose_dir }}"
+    state: present
+    pull: missing

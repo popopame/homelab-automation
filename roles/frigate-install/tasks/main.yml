@@ -1,0 +1,55 @@
+---
+# tasks file for frigate-install
+
+- name: Validate Frigate camera configuration
+  ansible.builtin.assert:
+    that:
+      - frigate_cameras is mapping
+    fail_msg: frigate_cameras must be a mapping; use {} when no cameras are configured.
+
+- name: Create frigate directory in {{ frigate_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ frigate_docker_compose_dir }}"
+    state: directory
+    owner: "{{ frigate_file_owner }}"
+    group: "{{ frigate_file_group }}"
+    mode: "{{ frigate_file_mode }}"
+
+- name: Create frigate config directory
+  ansible.builtin.file:
+    path: "{{ frigate_docker_compose_dir }}/config"
+    state: directory
+    owner: "{{ frigate_file_owner }}"
+    group: "{{ frigate_file_group }}"
+    mode: "{{ frigate_file_mode }}"
+
+- name: Create frigate data directory
+  ansible.builtin.file:
+    path: "{{ frigate_docker_compose_dir }}/data"
+    state: directory
+    owner: "{{ frigate_file_owner }}"
+    group: "{{ frigate_file_group }}"
+    mode: "{{ frigate_file_mode }}"
+
+- name: Create frigate config file
+  ansible.builtin.template:
+    src: frigate-config.j2
+    dest: "{{ frigate_docker_compose_dir }}/config/config.yaml"
+    owner: "{{ frigate_file_owner }}"
+    group: "{{ frigate_file_group }}"
+    mode: "{{ frigate_file_mode }}"
+  notify: Restart frigate
+
+- name: Create frigate docker-compose file
+  ansible.builtin.template:
+    src: frigate-docker-compose.j2
+    dest: "{{ frigate_docker_compose_dir }}/compose.yaml"
+    owner: "{{ frigate_file_owner }}"
+    group: "{{ frigate_file_group }}"
+    mode: "{{ frigate_file_mode }}"
+
+- name: Deploy frigate stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ frigate_docker_compose_dir }}"
+    state: present
+    pull: missing

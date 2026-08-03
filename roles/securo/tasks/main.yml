@@ -1,0 +1,65 @@
+---
+# tasks file for securo
+
+# Fail fast with guidance rather than rendering an empty SECRET_KEY / DB password into
+# the stack (which would break or weaken it). Bank-sync/FX creds are optional, so not asserted.
+- name: Assert required securo secrets are set
+  ansible.builtin.assert:
+    that:
+      - securo_secret_key | length > 0
+      - securo_db_password | length > 0
+      - (not securo_agents_enabled) or (securo_agents_mcp_jwt_secret | length > 0)
+    fail_msg: >-
+      Missing securo role inputs (generate each with `openssl rand -hex 32`):
+      securo_secret_key, securo_db_password
+      {{- ', securo_agents_mcp_jwt_secret' if securo_agents_enabled else '' }}.
+    quiet: true
+
+- name: Create securo directory in {{ securo_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ securo_docker_compose_dir }}"
+    state: directory
+    owner: "{{ securo_file_owner }}"
+    group: "{{ securo_file_group }}"
+    mode: "{{ securo_file_mode }}"
+
+# Bind-mounted read-only into the backend/celery/mcp containers at /app/secrets.
+# Always present so the bind source exists; the Enable Banking PEM lands here. World-
+# readable so the container's (non-admin) uid can read it — acceptable on this single-admin host.
+- name: Create securo secrets directory
+  ansible.builtin.file:
+    path: "{{ securo_docker_compose_dir }}/secrets"
+    state: directory
+    owner: "{{ securo_file_owner }}"
+    group: "{{ securo_file_group }}"
+    mode: '0755'
+
+- name: Create securo docker-compose file
+  ansible.builtin.template:
+    src: securo-docker-compose.j2
+    dest: "{{ securo_docker_compose_dir }}/compose.yaml"
+    owner: "{{ securo_file_owner }}"
+    group: "{{ securo_file_group }}"
+    mode: "{{ securo_file_mode }}"
+
+# Enable Banking private key. Bind-mounted, so compose can't see its content change —
+# a change notifies the handler to restart the app containers (see handlers/main.yml).
+# Only written once you've put the PEM in the vault; otherwise skipped and left untouched.
+- name: Install Enable Banking private key
+  ansible.builtin.copy:
+    content: "{{ securo_enable_banking_private_key }}"
+    dest: "{{ securo_docker_compose_dir }}/secrets/enable_banking_private.pem"
+    owner: "{{ securo_file_owner }}"
+    group: "{{ securo_file_group }}"
+    mode: '0644'
+  when:
+    - securo_enable_banking_enabled
+    - securo_enable_banking_private_key | length > 0
+  notify: Restart securo
+  no_log: true
+
+- name: Deploy securo stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ securo_docker_compose_dir }}"
+    state: present
+    pull: missing

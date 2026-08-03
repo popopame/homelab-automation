@@ -1,0 +1,409 @@
+---
+# tasks file for hermes
+
+# Fail fast with guidance rather than rendering an empty dashboard password / API
+# key into the stack — Hermes itself would refuse to start with a blank dashboard
+# password on a non-loopback bind, but better to catch it before deploying.
+- name: Assert required hermes secrets are set
+  ansible.builtin.assert:
+    that:
+      - hermes_dashboard_password | length > 0
+      # Scoped LiteLLM virtual key ("sk-..."), NOT the master key — see defaults.
+      - hermes_litellm_api_key | length > 0
+      - (not hermes_api_server_enabled) or (hermes_api_server_key | length >= 8)
+      - (not hermes_discord_enabled) or (hermes_discord_bot_token | length > 0)
+      # Hermes denies every Discord user by default — an empty allowlist with
+      # Discord enabled would silently deploy a bot nobody (including you) can
+      # use, or worse, one relying on some other implicit-allow you didn't set.
+      - (not hermes_discord_enabled) or (hermes_discord_allowed_users | length > 0)
+      - (not hermes_email_enabled) or (hermes_email_password | length > 0)
+      # Same reasoning as the Discord allowlist: email enabled with an empty
+      # allowlist (and ALLOW_ALL off) is a mailbox-agent nobody can reach.
+      - (not hermes_email_enabled) or (hermes_email_allowed_users | length > 0)
+    fail_msg: >-
+      Missing hermes role input: hermes_dashboard_password
+      {{- ', hermes_litellm_api_key (use a scoped virtual key)' if hermes_litellm_api_key | length == 0 else '' }}
+      {{- ', hermes_api_server_key (min 8 chars)' if hermes_api_server_enabled else '' }}
+      {{- ', hermes_discord_bot_token' if hermes_discord_enabled and hermes_discord_bot_token | length == 0 else '' }}
+      {{- ', hermes_discord_allowed_users (your Discord user ID, not a secret — set as a plain var)' if hermes_discord_enabled and hermes_discord_allowed_users | length == 0 else '' }}
+      {{- ', hermes_email_password' if hermes_email_enabled and hermes_email_password | length == 0 else '' }}
+      {{- ', hermes_email_allowed_users (sender addresses, not secret — plain var)' if hermes_email_enabled and hermes_email_allowed_users | length == 0 else '' }}.
+    quiet: true
+
+- name: Create hermes directory in {{ hermes_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}"
+    state: directory
+    owner: "{{ hermes_file_owner }}"
+    group: "{{ hermes_file_group }}"
+    mode: "{{ hermes_file_mode }}"
+
+# Bind-mounted to /opt/data. Pre-created and owned by hermes_puid/hermes_pgid so
+# the container (which writes sessions/, memories/, skills/, logs/ here as that
+# uid) never needs to chown it itself — avoids the flap trap (see defaults).
+# Mode 0700 because the container chmods it to that on every start — asserting
+# anything else here flaps (same shape as the mosquitto/postgres uid traps).
+- name: Create hermes data directory (owned by the container's PUID/PGID)
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}/data"
+    state: directory
+    owner: "{{ hermes_puid }}"
+    group: "{{ hermes_pgid }}"
+    mode: '0700'
+
+- name: Create hermes docker-compose file
+  ansible.builtin.template:
+    src: hermes-docker-compose.j2
+    dest: "{{ hermes_docker_compose_dir }}/compose.yaml"
+    owner: "{{ hermes_file_owner }}"
+    group: "{{ hermes_file_group }}"
+    mode: "{{ hermes_file_mode }}"
+
+# Hermes REWRITES data/config.yaml on startup — it merges our file with its full
+# default schema and persists the expanded result (leaving *.bak copies). So the
+# template can't target the live file directly: it would differ on every apply →
+# rewrite → restart → rewrite, forever. Instead render a SEED file only Ansible
+# touches, and copy it over the live config only when the seed itself changes
+# (or the live file is missing). Hermes re-expands it on the next start.
+- name: Render hermes config seed
+  ansible.builtin.template:
+    src: hermes-config.yaml.j2
+    dest: "{{ hermes_docker_compose_dir }}/config.seed.yaml"
+    owner: "{{ hermes_file_owner }}"
+    group: "{{ hermes_file_group }}"
+    mode: "{{ hermes_config_file_mode }}"
+  register: hermes_config_seed
+
+- name: Check live hermes config exists
+  ansible.builtin.stat:
+    path: "{{ hermes_docker_compose_dir }}/data/config.yaml"
+  register: hermes_live_config
+
+- name: Seed hermes config file
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ hermes_docker_compose_dir }}/config.seed.yaml"
+    dest: "{{ hermes_docker_compose_dir }}/data/config.yaml"
+    owner: "{{ hermes_puid }}"
+    group: "{{ hermes_pgid }}"
+    mode: "{{ hermes_config_file_mode }}"
+  when: hermes_config_seed is changed or not hermes_live_config.stat.exists
+  notify: Restart hermes
+
+# --- Persona (SOUL.md, see defaults) -------------------------------------------
+# Same seed pattern as config.yaml, for a different reason: Hermes doesn't
+# rewrite SOUL.md, but you (or the agent) may edit the live file between
+# applies — templating it directly would clobber those edits on every apply.
+# So Ansible re-asserts it ONLY when the repo-side content changes. Managed
+# only when hermes_soul_content is non-empty; no header comment is prepended
+# (the file lands verbatim in every session's system prompt).
+
+- name: Render hermes soul seed
+  ansible.builtin.copy:
+    content: "{{ hermes_soul_content }}"
+    dest: "{{ hermes_docker_compose_dir }}/soul.seed.md"
+    owner: "{{ hermes_file_owner }}"
+    group: "{{ hermes_file_group }}"
+    mode: "{{ hermes_config_file_mode }}"
+  register: hermes_soul_seed
+  when: hermes_soul_content | length > 0
+
+- name: Check live hermes soul exists
+  ansible.builtin.stat:
+    path: "{{ hermes_docker_compose_dir }}/data/SOUL.md"
+  register: hermes_live_soul
+  when: hermes_soul_content | length > 0
+
+# Restart so already-open sessions don't keep serving the old persona — SOUL.md
+# is loaded into the system prompt, and a restart guarantees a clean reload.
+# Writes `content` directly (same value the seed was rendered from) rather than
+# copying the seed with remote_src: on the FIRST enable under --check the seed
+# doesn't exist on disk yet, so a remote_src copy would fail the dry-run. The
+# seed file's only job is detecting repo-side content changes.
+- name: Seed hermes SOUL.md
+  ansible.builtin.copy:
+    content: "{{ hermes_soul_content }}"
+    dest: "{{ hermes_docker_compose_dir }}/data/SOUL.md"
+    owner: "{{ hermes_puid }}"
+    group: "{{ hermes_pgid }}"
+    mode: "{{ hermes_config_file_mode }}"
+  when: >-
+    hermes_soul_content | length > 0 and
+    (hermes_soul_seed is changed or not hermes_live_soul.stat.exists)
+  notify: Restart hermes
+
+# Unmanaged (again): drop the stale seed so re-enabling later always re-asserts
+# the live file even if the content matches what was set before. The live
+# data/SOUL.md is deliberately left in place — deleting the agent's persona out
+# from under it would be destructive, not a config revert.
+- name: Remove stale hermes soul seed (soul unmanaged)
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}/soul.seed.md"
+    state: absent
+  when: hermes_soul_content | length == 0
+
+# --- Himalaya CLI (see defaults) ------------------------------------------------
+# Installed into the bind-mounted data dir, NOT the image: the agent's terminal
+# runs as PUID with no root (no apt), and anything outside /opt/data dies with
+# the next container recreate. data/.local/bin is already on the agent's PATH.
+
+- name: Create hermes agent-local bin and config dirs
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}/data/{{ item }}"
+    state: directory
+    owner: "{{ hermes_puid }}"
+    group: "{{ hermes_pgid }}"
+    mode: '0755'
+  loop:
+    - .local
+    - .local/bin
+    - .config
+    - home
+    - home/.config
+  when: hermes_himalaya_enabled
+
+# Root-owned ON PURPOSE (agent gets read-only): the agent rewrote its mailbox
+# config mid-"debug" session, then blamed the tool. It only needs to READ the
+# config; root-owning the DIRECTORY also blocks delete-and-replace.
+# TWO locations because there are two HOMEs in play: the agent's terminal
+# sessions run with HOME=/opt/data/home (bare `himalaya` resolves there),
+# while docker-exec/service contexts see HOME=/opt/data. send-mail pins the
+# path with -c and doesn't care.
+- name: Create himalaya config dirs (read-only for the agent)
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}/data/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - .config/himalaya
+    - home/.config/himalaya
+  when: hermes_himalaya_enabled
+
+- name: Download himalaya release (version + checksum pinned)
+  ansible.builtin.get_url:
+    url: "https://github.com/pimalaya/himalaya/releases/download/v{{ hermes_himalaya_version }}/himalaya.x86_64-linux.tgz"
+    dest: "{{ hermes_docker_compose_dir }}/himalaya-{{ hermes_himalaya_version }}.tgz"
+    checksum: "sha256:{{ hermes_himalaya_sha256 }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: hermes_himalaya_enabled
+
+# Versioned unpack dir so a version bump re-extracts; the copy below is
+# content-checksummed, so the binary converges without flapping.
+- name: Unpack himalaya release
+  ansible.builtin.unarchive:
+    remote_src: true
+    src: "{{ hermes_docker_compose_dir }}/himalaya-{{ hermes_himalaya_version }}.tgz"
+    dest: "{{ hermes_docker_compose_dir }}"
+    extra_opts: ["himalaya"]  # just the binary — skip man pages/completions
+    creates: "{{ hermes_docker_compose_dir }}/himalaya"
+  when: hermes_himalaya_enabled
+
+# Owner root (world-executable): the agent must run these, not edit them.
+# (They sit in an agent-writable dir, so deletion is still possible — the
+# next apply restores them, and SOUL forbids touching them.)
+- name: Install himalaya into the agent data dir (on the agent's PATH)
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ hermes_docker_compose_dir }}/himalaya"
+    dest: "{{ hermes_docker_compose_dir }}/data/.local/bin/himalaya"
+    owner: root
+    group: root
+    mode: '0755'
+  when: hermes_himalaya_enabled
+
+# Foolproof send wrapper: the agent repeatedly fumbled hand-built
+# template-pipes (quoting/backticks), so give it a two-argument command with
+# no shell traps instead of more prompt instructions.
+- name: Install send-mail wrapper (on the agent's PATH)
+  ansible.builtin.template:
+    src: himalaya-send-mail.sh.j2
+    dest: "{{ hermes_docker_compose_dir }}/data/.local/bin/send-mail"
+    owner: root
+    group: root
+    mode: '0755'
+  when: hermes_himalaya_enabled
+
+# The mailbox password, readable by the agent (group-read): Hermes hard-
+# scrubs EMAIL_* env vars from terminal sessions (operator config cannot
+# override — GHSA-rhgp-j443-p4rf), so himalaya's auth.cmd cats this file
+# instead. Root-owned so the agent can read but never corrupt it.
+- name: Install himalaya password file (agent read-only)
+  ansible.builtin.copy:
+    content: "{{ hermes_email_password }}\n"
+    dest: "{{ hermes_docker_compose_dir }}/data/.config/himalaya/password"
+    owner: root
+    group: "{{ hermes_pgid }}"
+    mode: '0640'
+  no_log: true
+  when: hermes_himalaya_enabled
+
+# No secrets inside (auth.cmd reads the password file), and himalaya re-reads
+# config on every invocation — no restart handler needed.
+- name: Configure himalaya for the agent mailbox (both HOME contexts)
+  ansible.builtin.template:
+    src: himalaya-config.toml.j2
+    dest: "{{ hermes_docker_compose_dir }}/data/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - .config/himalaya/config.toml
+    - home/.config/himalaya/config.toml
+  when: hermes_himalaya_enabled
+
+# --- OpenCloud file access: the `oc` helper (see defaults) ---------------------
+# Same agent-owned-tooling shape as himalaya: a wrapper on the agent's PATH plus a
+# secret-free config and a root-owned token file it can read but not edit. Gated on
+# the App Token existing in the vault (hermes_opencloud_enabled) — until the one-time
+# bot/token setup is done, the agent simply has no OpenCloud tool. The `.local/bin`
+# and `.config` dirs are already created by the himalaya block above.
+
+- name: Create oc config dir (read-only for the agent)
+  ansible.builtin.file:
+    path: "{{ hermes_docker_compose_dir }}/data/.config/oc"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: hermes_opencloud_enabled | bool
+
+# Static stdlib-python script (no secrets, no config baked in — it reads the JSON
+# config + token file at runtime). Root-owned so the agent runs but can't edit it.
+- name: Install the oc OpenCloud helper (on the agent's PATH)
+  ansible.builtin.copy:
+    src: oc
+    dest: "{{ hermes_docker_compose_dir }}/data/.local/bin/oc"
+    owner: root
+    group: root
+    mode: '0755'
+  when: hermes_opencloud_enabled | bool
+
+# Secret-free (the token is in the sibling `pass` file). oc re-reads it every
+# invocation, so no restart handler is needed.
+- name: Configure oc (space aliases + endpoint)
+  ansible.builtin.template:
+    src: oc-config.json.j2
+    dest: "{{ hermes_docker_compose_dir }}/data/.config/oc/config.json"
+    owner: root
+    group: root
+    mode: '0644'
+  when: hermes_opencloud_enabled | bool
+
+# The App Token, readable by the agent (group-read) so `oc` can authenticate, but
+# root-owned so the agent can't corrupt it. Same posture as the himalaya password.
+- name: Install oc App Token file (agent read-only)
+  ansible.builtin.copy:
+    content: "{{ hermes_opencloud_token }}\n"
+    dest: "{{ hermes_docker_compose_dir }}/data/.config/oc/pass"
+    owner: root
+    group: "{{ hermes_pgid }}"
+    mode: '0640'
+  no_log: true
+  when: hermes_opencloud_enabled | bool
+
+# Tear the helper back down if OpenCloud access is disabled (token removed), so a
+# stale config/token can't linger with nothing in the repo enabling it.
+- name: Remove oc helper when OpenCloud access is disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ hermes_docker_compose_dir }}/data/.local/bin/oc"
+    - "{{ hermes_docker_compose_dir }}/data/.config/oc/config.json"
+    - "{{ hermes_docker_compose_dir }}/data/.config/oc/pass"
+  when: not (hermes_opencloud_enabled | bool)
+
+# --- Egress restriction (see defaults) ----------------------------------------
+# Ordered BEFORE the deploy so the rules are live before the container first
+# starts. Applied via an explicit command (not a handler) for the same reason —
+# handlers only run at the end of the play.
+
+- name: Install hermes egress firewall script
+  ansible.builtin.template:
+    src: hermes-egress.sh.j2
+    dest: /usr/local/sbin/hermes-egress
+    owner: root
+    group: root
+    mode: '0755'
+  register: hermes_egress_script
+  when: hermes_egress_restricted
+
+- name: Install hermes egress boot unit (iptables rules don't survive reboots)
+  ansible.builtin.template:
+    src: hermes-egress.service.j2
+    dest: /etc/systemd/system/hermes-egress.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: hermes_egress_unit
+  when: hermes_egress_restricted
+
+- name: Enable hermes egress boot unit
+  ansible.builtin.systemd_service:
+    name: hermes-egress.service
+    enabled: true
+    daemon_reload: "{{ hermes_egress_unit is changed }}"
+  when: hermes_egress_restricted
+
+# Cheap presence probe so a manually flushed firewall gets restored on the next
+# apply even when the script template hasn't changed. Read-only, hence safe to
+# run for real in --check mode (also keeps the `when` below evaluable there).
+- name: Check hermes egress chain is loaded
+  ansible.builtin.command: iptables -w 5 -S {{ hermes_egress_chain }}
+  register: hermes_egress_chain_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: hermes_egress_restricted
+
+- name: Apply hermes egress rules
+  ansible.builtin.command: /usr/local/sbin/hermes-egress
+  when: >-
+    hermes_egress_restricted and
+    (hermes_egress_script is changed or hermes_egress_chain_check.rc | default(1) != 0)
+
+# Teardown when the restriction is toggled off — otherwise stale rules would
+# keep filtering silently with nothing in the repo saying so.
+- name: Look for a previously installed egress boot unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-egress.service
+  register: hermes_egress_unit_file
+  when: not hermes_egress_restricted
+
+- name: Disable hermes egress boot unit (restriction disabled)
+  ansible.builtin.systemd_service:
+    name: hermes-egress.service
+    enabled: false
+  when: not hermes_egress_restricted and hermes_egress_unit_file.stat.exists
+
+- name: Remove hermes egress files (restriction disabled)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/sbin/hermes-egress
+    - /etc/systemd/system/hermes-egress.service
+  when: not hermes_egress_restricted
+
+- name: Remove hermes egress iptables chain (restriction disabled)
+  ansible.builtin.shell: |
+    if iptables -w 5 -S {{ hermes_egress_chain }} >/dev/null 2>&1; then
+      iptables -w 5 -D DOCKER-USER -i {{ hermes_egress_bridge_name }} -j {{ hermes_egress_chain }} 2>/dev/null || true
+      iptables -w 5 -D INPUT -i {{ hermes_egress_bridge_name }} -j {{ hermes_egress_chain }} 2>/dev/null || true
+      iptables -w 5 -F {{ hermes_egress_chain }}
+      iptables -w 5 -X {{ hermes_egress_chain }}
+      echo removed
+    fi
+  register: hermes_egress_teardown
+  changed_when: "'removed' in hermes_egress_teardown.stdout"
+  when: not hermes_egress_restricted
+
+- name: Deploy hermes stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ hermes_docker_compose_dir }}"
+    state: present
+    pull: missing

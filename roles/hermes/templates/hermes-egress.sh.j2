@@ -1,0 +1,50 @@
+#!/bin/sh
+# Managed by Ansible (roles/hermes) — do not edit on the host.
+#
+# (Re)applies the egress firewall for the hermes container: internet allowed,
+# LAN / private ranges dropped except the allowlist rendered from
+# `hermes_egress_allow`. Idempotent: flushes and rebuilds only its own chain
+# ({{ hermes_egress_chain }}), touches nothing else. Runs when Ansible changes
+# this file, and at every boot via hermes-egress.service (iptables rules don't
+# survive reboots).
+set -eu
+
+IPT="iptables -w 5"
+CHAIN="{{ hermes_egress_chain }}"
+BRIDGE="{{ hermes_egress_bridge_name }}"
+
+$IPT -N "$CHAIN" 2>/dev/null || true
+$IPT -F "$CHAIN"
+
+# Replies to flows someone else initiated (LAN clients / Traefik hitting the
+# dashboard and API published ports) — without this, the drops below would kill
+# every response packet and the UI would be unreachable.
+$IPT -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# Allowlist. Matched on the ORIGINAL (pre-DNAT) destination: dialing a port
+# published by another stack (e.g. LiteLLM :4000) gets DNAT'd to that stack's
+# container IP before this chain runs, so a plain -d match would never hit.
+{% for rule in hermes_egress_allow %}
+{% if rule.port is defined %}
+$IPT -A "$CHAIN" -p {{ rule.proto | default('tcp') }} -m conntrack --ctorigdst {{ rule.dest }} --ctorigdstport {{ rule.port }} -j ACCEPT  # {{ rule.comment | default(rule.dest) }}
+{% else %}
+$IPT -A "$CHAIN" -m conntrack --ctorigdst {{ rule.dest }} -j ACCEPT  # {{ rule.comment | default(rule.dest) }}
+{% endif %}
+{% endfor %}
+
+# Drop everything else private/special. Anything not matching (public internet)
+# falls off the end of the chain and continues through the normal ruleset.
+{% for cidr in hermes_egress_blocked_cidrs %}
+$IPT -A "$CHAIN" -d {{ cidr }} -j DROP
+{% endfor %}
+
+# Hook the chain into BOTH paths traffic leaving the bridge can take:
+#  - DOCKER-USER (FORWARD): LAN hosts, other docker bridges, DNAT'd published
+#    ports. Docker guarantees this chain runs before its own accept rules.
+#  - INPUT: services living in the host's own network namespace — sshd, the
+#    Pi-hole UI on :8080, host-network containers (Home Assistant, beszel-agent).
+# Container DNS is unaffected: Docker's embedded resolver (127.0.0.11) forwards
+# upstream from the host's namespace and never crosses the bridge.
+$IPT -N DOCKER-USER 2>/dev/null || true  # normally created by dockerd; be safe
+$IPT -C DOCKER-USER -i "$BRIDGE" -j "$CHAIN" 2>/dev/null || $IPT -I DOCKER-USER 1 -i "$BRIDGE" -j "$CHAIN"
+$IPT -C INPUT -i "$BRIDGE" -j "$CHAIN" 2>/dev/null || $IPT -I INPUT 1 -i "$BRIDGE" -j "$CHAIN"

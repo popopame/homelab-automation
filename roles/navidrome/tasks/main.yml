@@ -1,0 +1,38 @@
+---
+# tasks file for navidrome
+
+- name: Create navidrome compose dir {{ navidrome_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ navidrome_docker_compose_dir }}"
+    state: directory
+    owner: "{{ navidrome_file_owner }}"
+    group: "{{ navidrome_file_group }}"
+    mode: "{{ navidrome_file_mode }}"
+
+# Music + data dirs are owned by the container's uid/gid (Navidrome writes /data as
+# that user; music is owned the same so the rsync-as-operator upload and the container's
+# reads agree). Pre-owning them avoids the uid-flap trap (grocy/hermes pattern).
+- name: Create navidrome music + data dirs owned by {{ navidrome_puid }}:{{ navidrome_pgid }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ navidrome_puid }}"
+    group: "{{ navidrome_pgid }}"
+    mode: '0755'
+  loop:
+    - "{{ navidrome_music_dir }}"
+    - "{{ navidrome_data_dir }}"
+
+- name: Create navidrome docker-compose file
+  ansible.builtin.template:
+    src: navidrome-docker-compose.j2
+    dest: "{{ navidrome_docker_compose_dir }}/compose.yaml"
+    owner: "{{ navidrome_file_owner }}"
+    group: "{{ navidrome_file_group }}"
+    mode: "{{ navidrome_file_mode }}"
+
+- name: Deploy navidrome stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ navidrome_docker_compose_dir }}"
+    state: present
+    pull: missing

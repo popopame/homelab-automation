@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: operator
+  description: Deploy Focus — a tiny Pi-hole-backed website blocker with a server-side focus timer
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - focus
+    - pihole
+    - productivity
+    - docker
+
+dependencies: []

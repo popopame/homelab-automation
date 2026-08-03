@@ -1,0 +1,52 @@
+---
+# tasks file for grocy
+
+- name: Create grocy directory in {{ grocy_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ grocy_docker_compose_dir }}"
+    state: directory
+    owner: "{{ grocy_file_owner }}"
+    group: "{{ grocy_file_group }}"
+    mode: "{{ grocy_file_mode }}"
+
+# Pre-create the LSIO /config dir owned by PUID/PGID. The linuxserver image chowns
+# /config to these ids on start; owning it up front stops Ansible and the container
+# fighting over it every run — the uid-flap trap, same as mosquitto / hermes.
+- name: Create grocy config directory (owned by PUID/PGID)
+  ansible.builtin.file:
+    path: "{{ grocy_docker_compose_dir }}/config"
+    state: directory
+    owner: "{{ grocy_puid }}"
+    group: "{{ grocy_pgid }}"
+    mode: '0755'
+
+# mcp-grocy enables NO tools without this file (default-deny). Render it BEFORE the
+# compose deploy: the sidecar bind-mounts it, and if it were missing Docker would
+# auto-create the bind source as a directory. Only when the sidecar is active (API key
+# set); a content-only change (compose unchanged) is picked up by the scoped restart
+# handler, since the server reads the config once at startup.
+- name: Render grocy MCP tool config
+  ansible.builtin.template:
+    src: mcp-grocy.yaml.j2
+    dest: "{{ grocy_docker_compose_dir }}/mcp-grocy.yaml"
+    owner: "{{ grocy_file_owner }}"
+    group: "{{ grocy_file_group }}"
+    mode: "{{ grocy_file_mode }}"
+  when: grocy_api_key | length > 0
+  notify: Restart grocy-mcp
+
+- name: Create grocy docker-compose file
+  ansible.builtin.template:
+    src: grocy-docker-compose.j2
+    dest: "{{ grocy_docker_compose_dir }}/compose.yaml"
+    owner: "{{ grocy_file_owner }}"
+    group: "{{ grocy_file_group }}"
+    mode: "{{ grocy_file_mode }}"
+
+- name: Deploy grocy stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ grocy_docker_compose_dir }}"
+    state: present
+    pull: missing
+    # Drop the MCP sidecar container until the Grocy API key is set (app-only until then).
+    remove_orphans: true

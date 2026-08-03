@@ -1,0 +1,58 @@
+---
+# defaults file for homebox
+#
+# Homebox — a self-hosted home inventory system (items, locations, labels,
+# warranties, maintenance). A single Go binary with an embedded SQLite DB; runs as
+# its own docker compose stack. Uses a NAMED docker volume for its data (not a bind
+# mount under /srv) so Docker owns the uid — sidesteps the uid-flap trap entirely,
+# the same deliberate choice Securo makes. Its DB is NOT reproducible from the repo
+# (back it up — see the role README).
+#
+# MCP: the only community Homebox MCP (jeeves5454/Homebox-mcp) is a hobby project —
+# Node, stdio-only, no published image, read-only. Deferred until a maintained /
+# HTTP-native one exists; this role deploys the app ONLY. (Contrast roles/grocy and
+# roles/miniflux, which do ship an MCP endpoint.)
+
+homebox_docker_compose_dir: /srv/homebox
+
+# Host LAN IP the published port binds to (LAN + WireGuard only — never 0.0.0.0),
+# same hardening posture as the other service roles. Traefik dials this IP:port.
+homebox_host_ip: "{{ homelab_host_ip }}"
+
+# File ownership and permissions (mirror the other service roles).
+homebox_file_owner: root
+homebox_file_group: admin
+homebox_file_mode: '0771'
+
+# --- Homebox app --------------------------------------------------------------
+homebox_image: ghcr.io/sysadminsmedia/homebox
+# renovate: datasource=docker depName=ghcr.io/sysadminsmedia/homebox
+homebox_image_version: "0.26.2"
+homebox_container_name: homebox
+homebox_restart_policy: unless-stopped
+
+# Web UI / API host port, published host:container (the app listens on :7745).
+homebox_port: 7745
+
+# Named docker volume holding the SQLite DB + uploaded attachments. Docker owns its
+# uid (the Securo pattern) — no pre-owned dir, no flap.
+homebox_data_volume: homebox-data
+
+# Allow self-service account registration. Closed now that the owner account exists;
+# flip to true temporarily and redeploy to add another account, then close it again.
+homebox_allow_registration: false
+
+# API-key pepper — a mandatory server secret (>= 32 bytes) the app hashes issued API
+# keys with. Homebox PANICS on startup if it's unset, so this must be present before
+# the first deploy. It must stay STABLE across restarts/rebuilds — rotating it
+# invalidates every issued API key — so it's a persisted vault secret (generate once
+# with `openssl rand -base64 48`), NOT regenerated per apply. Empty default keeps the
+# var safe to reference before the vault entry exists.
+homebox_api_key_pepper: ""
+
+# Max attachment/photo upload size, in MiB.
+homebox_max_upload_size: 10
+
+# Log level / format.
+homebox_log_level: info
+homebox_log_format: text

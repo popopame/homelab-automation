@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+# nginx site for OpenCVE (rendered into docker/conf/opencve.conf.template, mounted at
+# /etc/nginx/templates/opencve.conf.template and envsubst'd on container start).
+# The $host / $remote_addr / $http_* tokens are nginx runtime vars, NOT env vars, so
+# the nginx entrypoint's envsubst leaves them intact.
+#
+# Diverges from upstream's example by ONE line: it forwards X-Forwarded-Proto so the
+# Django webserver (via SECURE_PROXY_SSL_HEADER) knows the original request was HTTPS
+# when it comes through Traefik — required for secure cookies and the CSRF Origin check.
+server {
+
+    listen 80 default_server;
+    server_name _;
+
+    location / {
+        proxy_pass         http://webserver:8000;
+        proxy_redirect     off;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Real-IP $remote_addr;
+        proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Host $server_name;
+        proxy_set_header   X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+
+    # Django static files
+    location /static/ {
+        root /var/www/opencve/;
+    }
+
+}

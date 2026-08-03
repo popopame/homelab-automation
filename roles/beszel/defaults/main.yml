@@ -1,0 +1,31 @@
+---
+# defaults file for beszel
+
+beszel_docker_compose_dir: /srv/beszel
+
+# File ownership and permissions
+beszel_file_owner: root
+beszel_file_group: admin
+beszel_file_mode: '0771'
+
+# Images. Pin the versions for reproducibility.
+beszel_hub_image: henrygd/beszel
+# renovate: datasource=docker depName=henrygd/beszel
+beszel_hub_image_version: "0.18.7"
+beszel_agent_image: henrygd/beszel-agent
+# renovate: datasource=docker depName=henrygd/beszel-agent
+beszel_agent_image_version: "0.18.7"
+
+beszel_hub_container_name: beszel
+beszel_agent_container_name: beszel-agent
+beszel_restart_policy: unless-stopped
+
+# Web UI host port, and the port the agent listens on for the hub's SSH connection.
+beszel_hub_port: 8090
+beszel_agent_port: 45876
+
+# The agent authenticates the hub with the hub's PUBLIC key, derived automatically
+# from the hub data dir at deploy time (see tasks/main.yml) — leave this empty.
+# Register the system once in the hub UI (Add System; Host/IP = this host's IP,
+# Port = beszel_agent_port). The record persists in the beszel_data volume.
+beszel_agent_key: ""

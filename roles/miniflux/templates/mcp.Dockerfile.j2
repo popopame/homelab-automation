@@ -1,0 +1,14 @@
+# BUILT by roles/miniflux (tasks/main.yml). supergateway fronts the stdio-only
+# Miniflux MCP server so it speaks streamable HTTP — one endpoint for Hermes/agent
+# and Codex. Bases are pinned by digest in roles/miniflux/defaults/main.yml.
+#
+# The Go MCP binary lives at /root/miniflux-mcp in the upstream image (that image's
+# WORKDIR is /root, CMD ./miniflux-mcp). We put it on PATH and let supergateway
+# (the ENTRYPOINT of the gateway base image) spawn it; supergateway passes its own
+# env through, so MINIFLUX_URL / MINIFLUX_USERNAME / MINIFLUX_PASSWORD (set on the
+# container by the compose template) reach the child.
+FROM {{ miniflux_mcp_upstream_image }} AS mcp
+
+FROM {{ miniflux_mcp_gateway_image }}
+COPY --from=mcp /root/miniflux-mcp /usr/local/bin/miniflux-mcp
+CMD ["--stdio", "miniflux-mcp", "--outputTransport", "streamableHttp", "--port", "8080", "--streamableHttpPath", "{{ miniflux_mcp_path }}"]

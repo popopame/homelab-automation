@@ -1,0 +1,17 @@
+mqtt:
+  enabled: true
+  host: 127.0.0.1
+  port: 1883
+cameras:
+{% if frigate_cameras | length > 0 %}
+{{ frigate_cameras | to_nice_yaml(indent=2, sort_keys=false) | indent(2, true) }}
+{% else %}
+  {}
+{% endif %}
+detectors:
+  coral:
+    type: edgetpu
+    device: usb
+detect:
+  enabled: true
+version: 0.17-0

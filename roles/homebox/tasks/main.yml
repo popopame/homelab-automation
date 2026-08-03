@@ -1,0 +1,24 @@
+---
+# tasks file for homebox
+
+- name: Create homebox directory in {{ homebox_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ homebox_docker_compose_dir }}"
+    state: directory
+    owner: "{{ homebox_file_owner }}"
+    group: "{{ homebox_file_group }}"
+    mode: "{{ homebox_file_mode }}"
+
+- name: Create homebox docker-compose file
+  ansible.builtin.template:
+    src: homebox-docker-compose.j2
+    dest: "{{ homebox_docker_compose_dir }}/compose.yaml"
+    owner: "{{ homebox_file_owner }}"
+    group: "{{ homebox_file_group }}"
+    mode: "{{ homebox_file_mode }}"
+
+- name: Deploy homebox stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ homebox_docker_compose_dir }}"
+    state: present
+    pull: missing

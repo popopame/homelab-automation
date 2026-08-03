@@ -1,0 +1,303 @@
+---
+# defaults file for hermes
+#
+# Deploys Hermes Agent (https://hermes-agent.nousresearch.com) — a self-hosted AI
+# agent (web dashboard + OpenAI-compatible gateway API + MCP tool support) — as a
+# docker compose stack. Hermes's own security docs recommend containerization as
+# the primary boundary for its agent command-execution tool; running it here as a
+# docker compose service already gives it that. We do NOT mount the Docker socket
+# (same precedent as roles/traefik) and leave `terminal.backend: local` (see
+# templates/hermes-config.yaml.j2) — commands the agent runs stay confined to this
+# container's own filesystem, never reaching the host or other stacks.
+# The NETWORK is locked down too (see "Egress restriction" below): the container
+# gets internet access but cannot reach the LAN / other private ranges except an
+# explicit allowlist (by default just its LiteLLM backend).
+
+hermes_docker_compose_dir: /srv/hermes
+
+# File ownership and permissions (mirrors the other service roles).
+hermes_file_owner: root
+hermes_file_group: admin
+hermes_file_mode: '0771'
+
+# config.yaml carries NO secrets (the LLM key is injected as a container env var
+# instead — see templates/hermes-docker-compose.j2), so make it world-readable,
+# same reasoning as roles/litellm's config.yaml.
+hermes_config_file_mode: '0644'
+
+# Image. Pin to a specific vYYYY.M.D release for reproducible deploys — check
+# https://github.com/NousResearch/hermes-agent/releases for newer tags.
+hermes_image: nousresearch/hermes-agent
+# renovate: datasource=docker depName=nousresearch/hermes-agent versioning=loose
+hermes_image_version: v2026.7.20
+
+hermes_container_name: hermes
+hermes_restart_policy: unless-stopped
+
+# uid/gid the container runs as and writes its /opt/data volume as (Hermes is an
+# s6-overlay/LSIO-style image using PUID/PGID). Pre-creating the data dir owned by
+# this uid up front avoids the ownership "flap" trap documented in CLAUDE.md
+# (Ansible reasserting root ownership every apply while the container keeps
+# chowning it back). 1000:1000 is the conventional first-user uid on a fresh
+# Ubuntu install — check `id {{ user }}` on the host and adjust if it differs.
+hermes_puid: 1000
+hermes_pgid: 1000
+
+# --- Published ports --------------------------------------------------------
+# Bound to the LAN IP (not 0.0.0.0) so they never appear on other interfaces —
+# docker bridges, or a future VPN/tailscale interface (see the compose template).
+hermes_dashboard_port: 9119
+hermes_api_port: 8642
+
+# --- Container hardening ------------------------------------------------------
+# For a container whose purpose is running attacker-influenceable commands:
+# no-new-privileges blocks setuid escalation inside the container (compatible
+# with the PUID root-then-drop startup — dropping privileges is still allowed),
+# and the limits keep a runaway/fork-bombing agent from starving the host
+# (Frigate, Home Assistant...). Upstream's own compose example ships 4g/2.0.
+hermes_no_new_privileges: true
+hermes_mem_limit: 4g
+hermes_cpu_limit: "2.0"
+hermes_pids_limit: 2048
+
+# --- Dashboard ---------------------------------------------------------------
+# Basic auth is mandatory on any non-loopback bind — Hermes fails closed at
+# startup without it. Username is non-secret; password comes from the vault.
+hermes_dashboard_username: "{{ user }}"
+hermes_dashboard_password: ""
+
+# --- API server (the OpenAI-compatible gateway Hermes itself exposes) --------
+hermes_api_server_enabled: true
+hermes_api_server_key: ""
+
+# --- LLM backend ---------------------------------------------------------------
+# Reuse the existing LiteLLM gateway (a separate compose stack, reached over the
+# host's published :4000 — same cross-stack pattern roles/securo already uses)
+# rather than a direct provider API key.
+hermes_host_ip: "{{ homelab_host_ip }}"
+hermes_litellm_port: 4000
+hermes_model: mistral-large  # matches the /model --global choice; the config seed re-asserts it
+hermes_openai_compat_base_url: "http://{{ hermes_host_ip }}:{{ hermes_litellm_port }}/v1"
+# A SCOPED LiteLLM virtual key (model-limited + budget-capped), NOT the master
+# key: the agent can read its own env (`env` via the terminal tool), so a
+# prompt-injected session could exfiltrate whatever key sits here. A virtual
+# key caps that blast radius at "spend a bounded budget on one model"; the
+# master key would be full LiteLLM admin. Mint one with:
+#   curl http://<host>:4000/key/generate -H "Authorization: Bearer <master>" \
+#     -d '{"key_alias":"hermes-agent","models":["mistral-small","mistral-large","mistral-medium"],"max_budget":20,"budget_duration":"30d"}'
+# (widen/re-scope later with /key/update — the key itself is LiteLLM-DB state,
+# not repo state; Hermes's model picker shows whatever the key permits)
+hermes_litellm_api_key: ""
+
+# --- Securo MCP (finance tools) -----------------------------------------------
+# Remote HTTP MCP server from roles/securo (published on the host LAN IP — same
+# cross-stack pattern as LiteLLM above). Gives the agent read tools
+# (transactions, net worth, cash flow, budgets…) plus proposal-gated
+# categorization writes; the config seed's `tools.include` list bounds it to
+# exactly those. Empty token (the default) = the whole mcp_servers entry is
+# omitted from the config seed.
+# The token is a 90-DAY external MCP JWT minted by the DEDICATED BOT USER
+# `agent@example.com` (editor in the workspace), NOT a personal account — same
+# blast-radius reasoning as the scoped LiteLLM key above. To (re-)mint:
+#   TOKEN=$(curl -s http://<host>:8000/api/auth/login \
+#     --data-urlencode 'username=agent@example.com' \
+#     --data-urlencode "password=<vault_securo_hermes_bot_password>" | jq -r .access_token)
+#   curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+#     http://<host>:8000/api/agents/mcp-tokens | jq -r .token
+# then update vault_hermes_securo_mcp_token (`make vault-edit`) and redeploy.
+hermes_securo_mcp_port: 8765
+hermes_securo_mcp_url: "http://{{ hermes_host_ip }}:{{ hermes_securo_mcp_port }}/mcp"
+hermes_securo_mcp_token: ""
+
+# --- Miniflux MCP (RSS reader tools) ------------------------------------------
+# Remote HTTP MCP server from roles/miniflux (the miniflux-mcp bridge, published
+# on the host LAN IP — same cross-stack pattern as the Securo/LiteLLM entries).
+# NO auth header: the endpoint is unauthenticated on the LAN and the Miniflux
+# admin creds live server-side in the bridge, so there is no token to inject
+# (unlike Securo). The config seed's `tools.include` bounds agent to READ +
+# mark-as-read tools — it can browse and curate the newsfeed but not add/remove
+# subscriptions, touch users/API keys, or flush history. Set
+# hermes_miniflux_mcp_enabled=false to drop the whole entry.
+hermes_miniflux_mcp_enabled: true
+hermes_miniflux_mcp_port: 8087
+hermes_miniflux_mcp_url: "http://{{ hermes_host_ip }}:{{ hermes_miniflux_mcp_port }}/mcp"
+
+# --- Grocy MCP (groceries & household ERP tools) ------------------------------
+# Remote HTTP MCP server from roles/grocy (the mcp-grocy sidecar, published on the
+# host LAN IP — same cross-stack pattern as the Securo/Miniflux entries). NO auth
+# header: the endpoint is unauthenticated on the LAN and the Grocy API key lives
+# server-side in the sidecar, so there is no token to inject (unlike Securo).
+# Auto-enabled once the Grocy API key exists in the vault — the sidecar only runs
+# then too (roles/grocy gates it on the same var), so both sides light up together
+# after the one-time key-mint step, with no transient connection errors. (Value is a
+# templated string, so the config seed coerces it with `| bool`.) The seed's
+# `tools.include` bounds agent to READ + shopping-list curation — it can read stock,
+# products, recipes, the meal plan and chores/tasks/batteries and add/remove shopping
+# -list items, but NOT consume/purchase/adjust stock, cook/execute, manage users, or
+# hit the generic dev-API passthrough.
+hermes_grocy_mcp_enabled: false
+hermes_grocy_mcp_port: 8766
+hermes_grocy_mcp_url: "http://{{ hermes_host_ip }}:{{ hermes_grocy_mcp_port }}/mcp"
+
+# --- Persona (SOUL.md) --------------------------------------------------------
+# SOUL.md is Hermes's primary identity/persona file — slot #1 of the system
+# prompt, read from the data dir (live file: data/SOUL.md; see
+# https://hermes-agent.nousresearch.com/docs/user-guide/configuration).
+# Empty (the default) = Ansible leaves it entirely alone: Hermes's stock
+# persona, or whatever you/the agent wrote by hand, survives every apply.
+# Non-empty = the repo owns it: rendered to /srv/hermes/soul.seed.md and copied
+# over the live file only when this content changes (same copy-on-change seed
+# pattern as config.yaml — in-between manual/agent edits aren't clobbered by a
+# no-op apply, but the next content change here WILL overwrite them).
+# Hermes truncates context files to ~20k chars by default; stay well under.
+# NO secrets — this whole file is injected into every session's system prompt.
+# The agent's NAME comes from here too (there is no separate name setting).
+hermes_soul_content: ""
+
+# --- Egress restriction (network sandbox) ------------------------------------
+# The filesystem sandbox (no docker.sock, terminal.backend: local) doesn't stop a
+# prompt-injected agent from *dialing out* — by default it could reach every LAN
+# device and every service on this host. When true, iptables rules (a dedicated
+# HERMES-EGRESS chain hooked from DOCKER-USER + INPUT, applied by
+# /usr/local/sbin/hermes-egress and re-applied at boot by hermes-egress.service)
+# allow the container to reach the INTERNET but drop everything private except
+# `hermes_egress_allow`. Compose alone can't express this (`internal: true`
+# would kill internet too), hence the host-level rules.
+hermes_egress_restricted: true
+
+# iptables chain name, and the fixed name compose pins the stack's bridge to so
+# the rules can match its traffic (Linux ifname limit: keep it <= 15 chars).
+hermes_egress_chain: HERMES-EGRESS
+hermes_egress_bridge_name: br-hermes
+
+# What the agent may reach DESPITE the blocks below — the knob to extend when
+# Hermes needs another service. Each entry: `dest` (IP or CIDR), optional `port`
+# (whole host if omitted), optional `proto` (default tcp), `comment` (shows up
+# in the rendered script). Matching is on the ORIGINAL (pre-DNAT) destination,
+# so `dest` is simply the address you'd curl — published docker ports work.
+hermes_egress_allow:
+  - dest: "{{ hermes_host_ip }}"
+    port: "{{ hermes_litellm_port }}"
+    comment: LiteLLM gateway (the agent's LLM backend)
+  - dest: "{{ hermes_host_ip }}"
+    port: "{{ hermes_securo_mcp_port }}"
+    comment: Securo MCP (finance tools; JWT-scoped to the hermes bot user)
+  - dest: "{{ hermes_host_ip }}"
+    port: "{{ hermes_miniflux_mcp_port }}"
+    comment: Miniflux MCP (RSS reader tools; read-scoped via tools.include)
+  - dest: "{{ hermes_host_ip }}"
+    port: "{{ hermes_grocy_mcp_port }}"
+    comment: Grocy MCP (household ERP tools; read + shopping-list writes via tools.include)
+  - dest: "{{ hermes_host_ip }}"
+    port: "{{ hermes_opencloud_port }}"
+    comment: OpenCloud WebDAV/Graph (the `oc` helper; scoped to the agent bot user's spaces)
+  # Securo REST/UI, if the agent ever needs more than the MCP — uncomment and redeploy:
+  # - { dest: "{{ hermes_host_ip }}", port: 8000, comment: Securo API }
+  # - { dest: "{{ hermes_host_ip }}", port: 3000, comment: Securo web UI }
+
+# Private/special ranges dropped (anything NOT matching these falls through =
+# internet, allowed). Replies to inbound dashboard/API sessions are always
+# allowed (conntrack ESTABLISHED), so Hermes can *answer* the LAN — it just
+# can't *initiate* toward it.
+hermes_egress_blocked_cidrs:
+  - 10.0.0.0/8        # RFC1918
+  - 172.16.0.0/12     # RFC1918 (also covers the docker bridges of other stacks)
+  - 192.168.0.0/16    # RFC1918 (the actual LAN)
+  - 169.254.0.0/16    # link-local
+  - 100.64.0.0/10     # CGNAT — e.g. Tailscale, if the host ever joins a tailnet
+
+# --- Messaging platform integrations (Telegram/Discord/etc.) -----------------
+# Off by default — dashboard + API only. Set true and add the relevant
+# vault_hermes_*_token secret(s) to wire up a platform later.
+hermes_telegram_enabled: false
+hermes_telegram_bot_token: ""
+
+# Discord. Hermes denies every user by default — hermes_discord_allowed_users is
+# NOT optional in practice; the deploy asserts it's non-empty whenever Discord is
+# enabled. IDs are non-secret (just Discord snowflake IDs), so they're a plain
+# default here, not a vault entry — override in an inventory/host var, e.g.:
+#   hermes_discord_allowed_users: ["<discord-user-id>"]
+hermes_discord_enabled: false
+hermes_discord_bot_token: ""
+hermes_discord_allowed_users: []
+
+# Channel layout (all IDs; Developer Mode → right-click channel → Copy ID).
+# The intended server shape (see README "Discord setup"):
+#   #agent       — free-response: answers every message, no @mention, no threads
+#   #agent-tasks — @mention spawns an auto-thread per task (parallel sessions)
+#   #alerts      — NOT listed below: LiteLLM webhook alerts land here and the
+#                  bot stays out of it entirely
+# When hermes_discord_allowed_channels is set the bot ONLY responds in those
+# channels (DMs still work); empty = every channel it can see.
+hermes_discord_allowed_channels: []
+hermes_discord_free_response_channels: []
+# Where proactive messages (cron output, self-initiated notes) go — usually #agent.
+hermes_discord_home_channel: ""
+
+# Email — the agent's OWN mailbox (agent@example.com, one of the two Gandi
+# mailbox. Native
+# Hermes platform: polls the inbox over IMAP, replies over SMTP — mail is a
+# channel like Discord, not an agent-side tool. hermes_email_allowed_users is
+# the Discord-allowlist equivalent: ONLY these senders can task the agent
+# (anything else is ignored; EMAIL_ALLOW_ALL_USERS stays at its off default).
+# The password is the mailbox's own credential — bounded blast radius: the
+# agent can read its env, and the worst that leaks is one mailbox.
+hermes_email_enabled: false
+hermes_email_address: admin@example.com
+hermes_email_password: ""
+hermes_email_imap_host: imap.example.com
+hermes_email_imap_port: 993        # implicit SSL (Hermes default)
+hermes_email_smtp_host: smtp.example.com
+hermes_email_smtp_port: 587        # STARTTLS (Hermes default; Gandi supports it)
+hermes_email_poll_interval: 15     # seconds between inbox checks
+hermes_email_allowed_users: []
+# Cron/proactive output lands here (the email twin of discord_home_channel).
+hermes_email_home_address: admin@example.com
+
+# Himalaya CLI — agent-side mailbox tooling (read/search/reply from the
+# terminal; the gateway adapter above is for people mailing the AGENT). A
+# single static binary installed into the persistent data dir at
+# data/.local/bin — already on the agent's PATH, survives container recreates,
+# needs no root (same agent-owned-tooling pattern as the /opt/data venv). This
+# makes the image's bundled-but-dormant email/himalaya skill functional. Its
+# config (templates/himalaya-config.toml.j2) is secret-free: the password is
+# read at runtime from the container env via auth.cmd.
+hermes_himalaya_enabled: true
+hermes_himalaya_account_name: agent
+hermes_himalaya_display_name: Automation agent
+hermes_himalaya_version: "1.1.0"
+hermes_himalaya_sha256: "9b18796d2da11c01847ebea1943ea464352dd019814d2318e1819c5e99c54063"
+
+# --- OpenCloud file access (the `oc` helper) ----------------------------------
+# Gives the agent read/write access to a FEW OpenCloud spaces from its terminal,
+# via a tiny stdlib-python wrapper (`oc`, files/oc) over OpenCloud's WebDAV + Graph
+# APIs — same agent-owned-tooling + secret-free-config + password-file shape as
+# himalaya above (NOT an MCP: no OpenCloud MCP server exists, and a CLI is simpler
+# for the file-in/file-out workflow this is for — invoices in, manuals in).
+#
+# The access boundary is NOT this config: it is the OpenCloud side. A DEDICATED bot
+# user (`hermes_opencloud_user`, NOT admin — same blast-radius reasoning as the
+# scoped LiteLLM key / Securo bot user) is made a member of ONLY these spaces, and
+# the App Token it authenticates with inherits exactly that user's access. So the
+# token can touch these spaces and nothing else in OpenCloud.
+#
+# Auto-enabled once the App Token exists in the vault (the setup is a one-time
+# manual runbook: create the bot, add it to the spaces, mint the token — see
+# roles/hermes/README.md and CLAUDE.md "Pending manual steps"). Until then the
+# helper is not installed and the agent simply has no OpenCloud tool.
+hermes_opencloud_enabled: false
+
+# Reach OpenCloud over the host's published plain-HTTP proxy port (PROXY_TLS=false
+# on :9200) — NOT the HTTPS Traefik vhost. The vhost resolves to the LAN IP, which
+# the egress firewall drops; the host:port below is what the egress allow entry
+# opens. WebDAV/Graph over plain HTTP is fine for a CLI (only the desktop SYNC
+# client refuses it).
+hermes_opencloud_url: "http://{{ hermes_host_ip }}:{{ hermes_opencloud_port }}"
+hermes_opencloud_port: 9200
+hermes_opencloud_user: automation
+hermes_opencloud_token: ""
+
+# alias -> OpenCloud space DISPLAY NAME. `oc` resolves the name to the drive via the
+# Graph API at call time, so space IDs never need pinning. Add/rename freely; the bot
+# must be a member of each for it to appear.
+hermes_opencloud_spaces: {}

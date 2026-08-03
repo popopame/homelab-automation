@@ -1,0 +1,21 @@
+services:
+  frigate:
+    container_name: frigate
+    image: {{ frigate_container_image }}:{{ frigate_container_image_version }}
+    privileged: true
+    restart: unless-stopped
+    shm_size: "512mb"
+    network_mode: host
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - {{ frigate_docker_compose_dir }}/config:/config
+      - {{ frigate_docker_compose_dir }}/data:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    environment:
+      FRIGATE_RTSP_PASSWORD: "{{ frigate_rtsp_password }}"
+      LIBVA_DRIVER_NAME: i965

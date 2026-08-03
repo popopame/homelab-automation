@@ -1,0 +1,22 @@
+# Homebox home-inventory app, rendered from roles/homebox. A single Go container with
+# an embedded SQLite DB in the homebox-data NAMED volume (Docker owns the uid — the
+# Securo pattern, which sidesteps the uid-flap trap). The published port binds to the
+# LAN IP only. No MCP endpoint — see the role README.
+services:
+  {{ homebox_container_name }}:
+    image: {{ homebox_image }}:{{ homebox_image_version }}
+    container_name: {{ homebox_container_name }}
+    restart: {{ homebox_restart_policy }}
+    ports:
+      - "{{ homebox_host_ip }}:{{ homebox_port }}:7745"
+    environment:
+      HBOX_LOG_LEVEL: "{{ homebox_log_level }}"
+      HBOX_LOG_FORMAT: "{{ homebox_log_format }}"
+      HBOX_WEB_MAX_UPLOAD_SIZE: "{{ homebox_max_upload_size }}"
+      HBOX_OPTIONS_ALLOW_REGISTRATION: "{{ homebox_allow_registration | string | lower }}"
+      HBOX_AUTH_API_KEY_PEPPER: "{{ homebox_api_key_pepper }}"
+    volumes:
+      - {{ homebox_data_volume }}:/data
+
+volumes:
+  {{ homebox_data_volume }}:

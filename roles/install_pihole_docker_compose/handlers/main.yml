@@ -1,0 +1,5 @@
+---
+# handlers file for install-pihole-docker-compose
+#
+# No handler needed: Pi-hole has no bind-mounted config file, so compose changes are
+# fully reconciled by the "Deploy pi-hole stack" task (docker_compose_v2 state: present).

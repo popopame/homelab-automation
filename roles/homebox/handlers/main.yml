@@ -1,0 +1,7 @@
+---
+# handlers file for homebox
+#
+# No handler needed: homebox has no bind-mounted config file — it's configured via
+# env and stores everything in the homebox-data named volume. Compose/image/env
+# changes are reconciled by the "Deploy homebox stack" task (docker_compose_v2
+# state: present).

@@ -1,0 +1,68 @@
+---
+# defaults file for navidrome
+#
+# Navidrome — a self-hosted music streaming server (Subsonic/OpenSubsonic API +
+# web UI). A single Go binary with an embedded SQLite DB; runs as its own docker
+# compose stack, the standard single-container shape (like roles/homebox). Its
+# music library + DB live on the DEDICATED nvme disk mounted at /srv/navidrome
+# (ext4, no RAID — see the disk-layout note in CLAUDE.md), NOT a /srv bind mount on
+# the OS disk. The DB (users, playlists, play counts, favourites) is NOT
+# reproducible from the repo — the music library is, in the sense that the files
+# are the source of truth. See the role README.
+
+navidrome_docker_compose_dir: /srv/navidrome
+
+# Music library (read-only to the container — Navidrome only ever reads it) and the
+# data dir (SQLite DB + cache, written by the container). Both live on the nvme mount.
+navidrome_music_dir: "{{ navidrome_docker_compose_dir }}/music"
+navidrome_data_dir: "{{ navidrome_docker_compose_dir }}/data"
+
+# Host LAN IP the published port binds to (LAN + WireGuard only — never 0.0.0.0),
+# same hardening posture as the other service roles. Traefik dials this IP:port.
+navidrome_host_ip: "{{ homelab_host_ip }}"
+
+# File ownership and permissions of the compose file (mirror the other roles). The
+# compose.yaml carries the password-encryption key, so keep the restrictive mode.
+navidrome_file_owner: root
+navidrome_file_group: admin
+navidrome_file_mode: '0771'
+
+# uid/gid the container runs as and that OWNS the music + data dirs. Navidrome
+# writes /data as this user, so the role pre-owns those dirs to these ids to avoid
+# the uid-flap trap (same shape as grocy/hermes). `operator` is 1000:1000 on the host —
+# check `id operator` and adjust if it differs. The music rsync also runs as this user.
+navidrome_puid: 1000
+navidrome_pgid: 1000
+navidrome_tz: UTC
+
+# --- Navidrome app ------------------------------------------------------------
+navidrome_image: deluan/navidrome
+# renovate: datasource=docker depName=deluan/navidrome
+navidrome_image_version: "0.63.2"
+navidrome_container_name: navidrome
+navidrome_restart_policy: unless-stopped
+
+# Web UI / Subsonic API host port, published host:container (the app listens on :4533).
+navidrome_port: 4533
+
+# How often Navidrome runs a PERIODIC full rescan. Rendered into ND_SCANNER_SCHEDULE
+# (the 0.54+ scanner-rewrite name; the old top-level ND_SCANSCHEDULE is dead — set but
+# ignored, and the app logs "Periodic scan is DISABLED"). Must be a cron expr
+# ("0 3 * * *") or a "@every" duration ("@every 1h"); "0"/"" disables. A live
+# filesystem watcher (on by default) already catches new/changed files in real time,
+# so this periodic pass is belt-and-braces. Manual rescans: always in the UI.
+navidrome_scan_schedule: "@every 1h"
+
+# Log level and web-session lifetime.
+navidrome_log_level: info
+navidrome_session_timeout: "24h"
+
+# ND_PASSWORDENCRYPTIONKEY — encrypts external-service credentials (Last.fm/Spotify/
+# ListenBrainz) stored in the DB. Keep STABLE (rotating it makes stored creds
+# undecryptable). Empty default keeps the var safe to reference before the vault
+# entry exists; the app runs fine without it (falls back to a built-in default).
+navidrome_encryption_key: ""
+
+# Container resource fences (a transcoding server must not starve the host).
+navidrome_mem_limit: 2g
+navidrome_pids_limit: 512

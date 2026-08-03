@@ -1,0 +1,128 @@
+---
+# defaults file for grocy
+#
+# Grocy — a self-hosted groceries & household ERP (stock, shopping lists, chores,
+# recipes, batteries). Runs as its own docker compose stack: the LinuxServer.io app
+# image + a small MCP sidecar (mcp-grocy) that fronts Grocy's REST API as a
+# streamable-HTTP MCP endpoint — ONE endpoint that both Hermes/agent
+# (roles/hermes: mcp_servers.grocy) and Codex (.mcp.json) consume, the same
+# shape as the Miniflux MCP bridge (roles/miniflux).
+
+grocy_docker_compose_dir: /srv/grocy
+
+# Host LAN IP the published ports bind to (LAN + WireGuard only — never 0.0.0.0),
+# same hardening posture as roles/hermes / roles/miniflux. Traefik dials this
+# IP:port to route the web UI; the MCP endpoint is reached at this IP:port too.
+grocy_host_ip: "{{ homelab_host_ip }}"
+
+# File ownership and permissions (mirror the other service roles). The compose.yaml
+# carries the Grocy API key, so keep the restrictive mode.
+grocy_file_owner: root
+grocy_file_group: admin
+grocy_file_mode: '0771'
+
+# --- Grocy app (LinuxServer.io image) -----------------------------------------
+grocy_image: lscr.io/linuxserver/grocy
+# renovate: datasource=docker depName=linuxserver/grocy
+grocy_image_version: "4.6.0"
+grocy_container_name: grocy
+grocy_restart_policy: unless-stopped
+
+# Web UI host port, published host:container (the LSIO image serves on :80).
+grocy_port: 9283
+
+# LinuxServer PUID/PGID/TZ. The image chowns /config to these ids on start, so the
+# role pre-creates {{ grocy_docker_compose_dir }}/config owned by them (see
+# tasks/main.yml) to avoid the uid-flap trap (same shape as mosquitto / hermes).
+# Check `id operator` on the host and adjust if it isn't 1000:1000.
+grocy_puid: 1000
+grocy_pgid: 1000
+grocy_tz: UTC
+
+# External barcode lookup. When you scan an UNKNOWN barcode (add-product / purchase),
+# Grocy queries an external product DB to prefill name / brand / quantity. Grocy ships
+# a built-in OpenFoodFacts plugin (/app/www/plugins/OpenFoodFactsBarcodeLookupPlugin.php),
+# so nothing to install — this just points Grocy at it via the GROCY_<SETTING> env
+# override. Env beats the value baked into the container's own data/config.php (which the
+# role does NOT manage, so a hand-set value there is lost on a host rebuild — this is the
+# repo-source-of-truth fix). The lookup runs SERVER-SIDE, so it works from the web UI AND
+# the iOS/Android apps (Grocy Mobile) alike. Set to '' to disable external lookups.
+grocy_barcode_lookup_plugin: OpenFoodFactsBarcodeLookupPlugin
+
+# --- Grocy MCP sidecar (mcp-grocy) --------------------------------------------
+# Fronts Grocy's REST API as an MCP server. Unlike the Miniflux MCP (whose only
+# community servers were stdio-only, forcing a locally-built supergateway bridge),
+# mcp-grocy speaks streamable HTTP natively (ENABLE_HTTP_SERVER=true) — so it's a
+# plain pinned upstream image, no local build. It reaches Grocy over the compose
+# network by container name; the endpoint is UNAUTHENTICATED on the LAN IP (the
+# Grocy API key stays server-side in this container, same posture as the Miniflux
+# bridge / the LiteLLM master key on :4000). Bounded per-consumer: Hermes via
+# mcp_servers.grocy `tools.include` (read + shopping-list writes only), Codex
+# via .mcp.json gets the full toolset.
+grocy_mcp_image: ghcr.io/miguelangel-nubla/mcp-grocy
+# renovate: datasource=docker depName=ghcr.io/miguelangel-nubla/mcp-grocy
+grocy_mcp_image_version: "v2.6.0"
+grocy_mcp_container_name: grocy-mcp
+grocy_mcp_port: 8766
+grocy_mcp_path: /mcp
+
+# The sidecar reaches Grocy over the compose network by container name (:80).
+grocy_mcp_internal_url: "http://{{ grocy_container_name }}"
+
+# Grocy API key — minted in the Grocy UI (Settings -> Manage API keys) on first run
+# and stored in the vault. Empty on a fresh host: the MCP sidecar is DROPPED from the
+# compose until this is set (see the template), so nothing crash-loops. After minting
+# the key (`make vault-edit`), `make deploy-service SERVICE=grocy` brings the sidecar
+# up and `SERVICE=hermes` wires agent to it (both key on the same vault var).
+grocy_api_key: ""
+
+# Which of mcp-grocy's ~55 tools the sidecar EXPOSES. mcp-grocy is default-DENY: with
+# no config file it enables nothing (its log reads "Registered 55 tool(s) (0 enabled)"),
+# so this list — rendered into /app/mcp-grocy.yaml — is the server-side safety boundary,
+# and it bounds BOTH consumers (agent via Hermes AND Codex via .mcp.json) because
+# the endpoint is UNAUTHENTICATED on the LAN. Deliberately limited to reads + shopping-
+# list / meal-plan curation. Everything omitted stays disabled: stock mutations
+# (consume/purchase/adjust/transfer/open), recipe cooking, chore/task/battery execution,
+# action-undo, recipe creation, label printing, user enumeration, and — most important —
+# the arbitrary Grocy-API passthrough (system_dev_call_api / system_dev_test_request).
+# Hermes further narrows agent to a read + shopping-list subset via mcp_servers.grocy
+# `tools.include` (roles/hermes). To expose a mutating tool, add it here (and consider
+# giving it an `ack_token` in templates/mcp-grocy.yaml.j2 — mcp-grocy's confirm-gate,
+# a secret the LLM can't guess, returned only on genuine success).
+grocy_mcp_enabled_tools:
+  # reads — stock & products
+  - inventory_stock_get_all
+  - inventory_stock_get_volatile
+  - inventory_stock_get_by_location
+  - inventory_stock_get_by_product
+  - inventory_products_get
+  - inventory_products_get_groups
+  - inventory_products_get_price_history
+  - inventory_products_lookup
+  # reads — recipes & meal plan
+  - recipes_management_get
+  - recipes_management_get_by_id
+  - recipes_fulfillment_get
+  - recipes_fulfillment_get_all
+  - recipes_mealplan_get
+  - recipes_mealplan_get_sections
+  # reads — shopping, household, system reference data
+  - shopping_lists_get
+  - shopping_list_get
+  - shopping_locations_get
+  - household_chores_get
+  - household_tasks_get
+  - household_batteries_get
+  - household_equipment_get
+  - system_locations_get
+  - system_units_get
+  # writes — shopping-list curation (the point of the integration)
+  - shopping_list_update
+  - shopping_list_add_item
+  - shopping_list_remove_item
+  - shopping_list_update_item
+  - recipes_shopping_add_all_products
+  - recipes_shopping_add_missing_products
+  # writes — meal-plan curation
+  - recipes_mealplan_add_recipe
+  - recipes_mealplan_delete_entry

@@ -1,0 +1,13 @@
+---
+# handlers file for hermes
+#
+# Image / port / env (incl. secrets) changes live in compose.yaml and are already
+# reconciled by the "Deploy hermes stack" task, so the compose template gets no
+# notify. This handler exists ONLY for the bind-mounted files compose can't see a
+# content change in: data/config.yaml and (when managed) data/SOUL.md.
+- name: Restart hermes
+  community.docker.docker_compose_v2:
+    project_src: "{{ hermes_docker_compose_dir }}"
+    state: restarted
+    services:
+      - hermes

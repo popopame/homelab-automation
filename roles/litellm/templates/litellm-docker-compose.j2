@@ -1,0 +1,52 @@
+# LiteLLM proxy — OpenAI-compatible gateway in front of one or more LLM backends.
+# Backends and the model names clients call live in the bind-mounted config.yaml;
+# provider API keys and the proxy master key are injected here from the vault, so
+# config.yaml itself stays secret-free. Docs: https://docs.litellm.ai
+#
+# With litellm_enable_db, a Postgres service is added and the proxy gains the admin
+# UI (/ui), virtual keys, budgets and spend logs. The DB port is intentionally NOT
+# published — it is only reachable by the proxy over the compose network.
+services:
+  litellm:
+    image: {{ litellm_image }}:{{ litellm_image_version }}
+    container_name: {{ litellm_container_name }}
+    restart: {{ litellm_restart_policy }}
+    command: ["--config", "/app/config.yaml", "--port", "{{ litellm_port }}"]
+    ports:
+      - "{{ litellm_port }}:{{ litellm_port }}"
+    volumes:
+      - {{ litellm_docker_compose_dir }}/config.yaml:/app/config.yaml:ro
+      # Pre-call hook stripping non-OpenAI message metadata (Hermes leaks
+      # timestamps; Mistral 422s on them) — referenced from config.yaml.
+      - {{ litellm_docker_compose_dir }}/custom_callbacks.py:/app/custom_callbacks.py:ro
+    environment:
+      LITELLM_MASTER_KEY: "{{ litellm_master_key }}"
+      MISTRAL_API_KEY: "{{ litellm_mistral_api_key }}"
+{% if litellm_alert_webhook | length > 0 %}
+      # Discord accepts Slack-format webhook payloads on the /slack endpoint.
+      SLACK_WEBHOOK_URL: "{{ litellm_alert_webhook }}/slack"
+{% endif %}
+{% if litellm_enable_db %}
+      DATABASE_URL: "postgresql://{{ litellm_db_user }}:{{ litellm_db_password }}@{{ litellm_db_container_name }}:5432/{{ litellm_db_name }}"
+      UI_USERNAME: "{{ litellm_ui_username }}"
+      UI_PASSWORD: "{{ litellm_ui_password }}"
+    depends_on:
+      {{ litellm_db_container_name }}:
+        condition: service_healthy
+
+  {{ litellm_db_container_name }}:
+    image: {{ litellm_db_image }}:{{ litellm_db_image_version }}
+    container_name: {{ litellm_db_container_name }}
+    restart: {{ litellm_restart_policy }}
+    environment:
+      POSTGRES_DB: "{{ litellm_db_name }}"
+      POSTGRES_USER: "{{ litellm_db_user }}"
+      POSTGRES_PASSWORD: "{{ litellm_db_password }}"
+    volumes:
+      - {{ litellm_docker_compose_dir }}/postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ litellm_db_user }} -d {{ litellm_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+{% endif %}

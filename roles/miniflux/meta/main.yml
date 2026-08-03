@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: operator
+  description: Deploy Miniflux (self-hosted RSS reader) + an HTTP MCP bridge with docker compose
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - rss
+    - miniflux
+    - mcp
+    - docker
+
+dependencies: []

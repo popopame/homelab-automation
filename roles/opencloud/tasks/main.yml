@@ -1,0 +1,48 @@
+---
+# tasks file for opencloud
+
+- name: Assert the OpenCloud admin password is set
+  ansible.builtin.assert:
+    that:
+      - opencloud_admin_password | length > 0
+    fail_msg: >-
+      opencloud_admin_password is empty. Supply it through inventory
+      before deploying — otherwise `opencloud init` auto-generates a random admin
+      password you'd have to recover from `docker logs opencloud`.
+    quiet: true
+
+- name: Create opencloud compose dir {{ opencloud_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ opencloud_docker_compose_dir }}"
+    state: directory
+    owner: "{{ opencloud_file_owner }}"
+    group: "{{ opencloud_file_group }}"
+    mode: "{{ opencloud_file_mode }}"
+
+# Config + data dirs are written by the container as its own uid — pre-own them to
+# avoid the uid-flap trap (grocy/hermes pattern). init writes the secret-bearing
+# opencloud.yaml into config/, so keep it group/other-unreadable.
+- name: Create opencloud config + data dirs owned by {{ opencloud_puid }}:{{ opencloud_pgid }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ opencloud_puid }}"
+    group: "{{ opencloud_pgid }}"
+    mode: '0750'
+  loop:
+    - "{{ opencloud_config_dir }}"
+    - "{{ opencloud_data_dir }}"
+
+- name: Create opencloud docker-compose file
+  ansible.builtin.template:
+    src: opencloud-docker-compose.j2
+    dest: "{{ opencloud_docker_compose_dir }}/compose.yaml"
+    owner: "{{ opencloud_file_owner }}"
+    group: "{{ opencloud_file_group }}"
+    mode: "{{ opencloud_file_mode }}"
+
+- name: Deploy opencloud stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ opencloud_docker_compose_dir }}"
+    state: present
+    pull: missing

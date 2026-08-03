@@ -1,0 +1,85 @@
+---
+# defaults file for litellm
+
+litellm_docker_compose_dir: /srv/litellm
+
+# File ownership and permissions (mirrors the other service roles).
+# The dir + compose.yaml use this restrictive mode (compose carries secrets).
+litellm_file_owner: root
+litellm_file_group: admin
+litellm_file_mode: '0771'
+
+# config.yaml carries NO secrets (it references os.environ/* keys), so make it
+# world-readable — the container process may run as a non-root uid and must read it.
+litellm_config_file_mode: '0644'
+
+# Image. Pin a real release tag (`vX.Y.Z`) for reproducible deploys — NOT the
+# rolling `main-stable`, which drifts and gives Renovate nothing to bump. Upstream
+# stopped publishing per-version `main-vX.Y.Z` tags; the plain `vX.Y.Z` release
+# tags are byte-identical to the stable image and form a clean lineage Renovate
+# tracks (one MR per new release).
+litellm_image: ghcr.io/berriai/litellm
+# renovate: datasource=docker depName=ghcr.io/berriai/litellm
+litellm_image_version: "v1.93.0"
+
+litellm_container_name: litellm
+litellm_restart_policy: unless-stopped
+
+# Proxy listen / published port (host:container).
+litellm_port: 4000
+
+# --- Secrets (sourced from the encrypted vault) ---------------------------
+# Master key clients present to the proxy (Authorization: Bearer <key>).
+# Auto-generated into the vault at setup; rotate with `make vault-edit`.
+litellm_master_key: ""
+
+# Mistral platform API key — the backend credential.
+# >>> ADD YOURS in the vault as `vault_mistral_api_key` (`make vault-edit`). <<<
+litellm_mistral_api_key: ""
+
+# --- Backends -------------------------------------------------------------
+# model_name    = the name clients call.
+# litellm_model = the LiteLLM provider route (provider/model).
+# api_key_env   = the container env var holding that provider's key
+#                 (defaults to MISTRAL_API_KEY; set it per-model to add another provider).
+litellm_models:
+  - model_name: mistral-large
+    litellm_model: mistral/mistral-large-latest
+  - model_name: mistral-small
+    litellm_model: mistral/mistral-small-latest
+  # Mistral's current frontier model (Medium 3.5 ≥ 26.04 — yes, above Large 3),
+  # "optimized for agentic and coding": the big gun for hard agent tasks.
+  # $1.50/$7.50 per M tokens vs Small 4's $0.15/$0.60 — switch per-task
+  # (Hermes: /model mistral-medium), don't make it a default.
+  - model_name: mistral-medium
+    litellm_model: mistral/mistral-medium-latest
+
+# --- Admin UI + spend tracking (requires a Postgres DB) -------------------
+# When true, a Postgres container is added to the stack and the proxy gains the
+# admin UI (http://<host>:{{ litellm_port }}/ui), virtual keys, budgets and spend
+# logs. Set false for the lean, stateless proxy (no DB, no UI, no spend tracking).
+litellm_enable_db: true
+
+litellm_db_image: postgres
+# renovate: datasource=docker depName=postgres
+litellm_db_image_version: "16"          # Debian-based image: postgres user is uid 999.
+litellm_db_container_name: litellm-db
+litellm_db_name: litellm
+litellm_db_user: litellm
+litellm_db_uid: 999                     # uid that owns the data dir (alpine image = 70).
+litellm_db_password: ""
+
+# Admin UI login at /ui. Username is non-secret; password comes from the vault.
+litellm_ui_username: admin
+litellm_ui_password: ""
+
+# --- Alerting (budget alarms → Discord #alerts) -------------------------------
+# When the webhook is set, LiteLLM fires budget alerts at 85% / 95% / crossed
+# for keys with max_budget (e.g. the hermes virtual key), plus weekly/monthly
+# spend reports. LiteLLM speaks Slack-webhook format; a Discord webhook accepts
+# it on its /slack-suffixed endpoint (suffix added by the compose template —
+# store the plain Discord URL in the vault). Empty = alerting off.
+# Test delivery: curl "http://<host>:4000/health/services?service=slack" \
+#   -H "Authorization: Bearer <master>"   (posts a test alert to the channel)
+litellm_alert_webhook: ""
+litellm_alert_types: ["budget_alerts", "spend_reports"]

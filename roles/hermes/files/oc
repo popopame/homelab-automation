@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# Managed by Ansible (roles/hermes) — the OpenCloud file helper for the agent agent.
+#
+# Foolproof CLI over OpenCloud's WebDAV + Graph APIs, same spirit as the send-mail
+# wrapper: give the agent a tiny, verb-first command instead of hand-built curl and
+# auth headers. Stdlib only (urllib) — no rclone/curl dependency, nothing to pip.
+#
+#   oc ls  <space> [subpath]              list a folder in a shared space
+#   oc put <space> <localfile> [asname]   upload a local file into a space
+#   oc get <space> <remotefile> [dest]    download a file from a space
+#   oc spaces                             list the spaces the bot can access
+#
+# <space> is a friendly alias from the managed config (e.g. factures, manuels,
+# prepping); it is resolved to the OpenCloud drive by its display name via the Graph
+# API, so no space IDs are ever hard-coded. The bot only sees spaces it is a member
+# of — that membership IS the access boundary.
+#
+# Auth: HTTP basic auth, username + an OpenCloud App Token as the password. Both are
+# read from managed, root-owned files (config.json + pass) — never from argv or env,
+# so they can't leak into logs, process lists or a prompt-injected command. The agent
+# can READ the token file (it must, to authenticate) but not edit it; do not print it.
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+CONFIG_PATH = os.environ.get("OC_CONFIG", "/opt/data/.config/oc/config.json")
+PASS_PATH = os.environ.get("OC_PASS_FILE", "/opt/data/.config/oc/pass")
+
+
+def die(msg, code=1):
+    print(f"oc: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH) as fh:
+            cfg = json.load(fh)
+    except FileNotFoundError:
+        die(f"config not found at {CONFIG_PATH} — OpenCloud access is not set up")
+    except (OSError, ValueError) as exc:
+        die(f"cannot read config {CONFIG_PATH}: {exc}")
+    try:
+        with open(PASS_PATH) as fh:
+            token = fh.read().strip()
+    except OSError as exc:
+        die(f"cannot read token file {PASS_PATH}: {exc}")
+    if not token:
+        die("token file is empty — mint an App Token for the bot user (see setup)")
+    cfg["_token"] = token
+    return cfg
+
+
+def auth_header(cfg):
+    raw = f"{cfg['user']}:{cfg['_token']}".encode()
+    return "Basic " + base64.b64encode(raw).decode()
+
+
+def request(cfg, method, url, data=None, headers=None, expect=(200, 201, 204, 207)):
+    hdrs = {"Authorization": auth_header(cfg)}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+    try:
+        resp = urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            die("401 Unauthorized — App Token invalid/expired or auth-app not enabled")
+        if exc.code == 404:
+            die("404 Not Found — wrong space or path")
+        die(f"HTTP {exc.code} {exc.reason} on {method} {url}")
+    except urllib.error.URLError as exc:
+        die(f"cannot reach OpenCloud at {url}: {exc.reason}")
+    if resp.status not in expect:
+        die(f"unexpected HTTP {resp.status} on {method} {url}")
+    return resp
+
+
+def list_drives(cfg):
+    url = cfg["url"].rstrip("/") + "/graph/v1.0/me/drives"
+    resp = request(cfg, "GET", url, expect=(200,))
+    return json.load(resp).get("value", [])
+
+
+def resolve_space(cfg, alias):
+    # Map the friendly alias to the OpenCloud drive by its display name, then to its
+    # WebDAV root. `spaces` in the config maps alias -> the space's display name.
+    names = cfg.get("spaces", {})
+    if alias not in names:
+        die(f"unknown space alias '{alias}' — known: {', '.join(names) or '(none)'}")
+    want = names[alias].strip().lower()
+    for drive in list_drives(cfg):
+        if drive.get("name", "").strip().lower() == want:
+            root = (drive.get("root") or {}).get("webDavUrl")
+            if not root:
+                die(f"space '{names[alias]}' has no WebDAV URL in the Graph response")
+            # The Graph API builds webDavUrl from OC_URL (the PUBLIC https vhost),
+            # which resolves to the LAN IP and is dropped by the egress firewall.
+            # Keep only its path and re-root it on our configured :9200 base so every
+            # call goes through the one endpoint the firewall actually opened.
+            path = urllib.parse.urlparse(root).path
+            return cfg["url"].rstrip("/") + path.rstrip("/")
+    die(f"space '{names[alias]}' not found — is the bot a member of it?")
+
+
+def dav_url(cfg, alias, subpath=""):
+    root = resolve_space(cfg, alias)
+    subpath = subpath.strip("/")
+    return root + ("/" + subpath if subpath else "")
+
+
+def cmd_spaces(cfg, args):
+    for drive in list_drives(cfg):
+        print(f"{drive.get('name', '?')}\t({drive.get('driveType', '?')})")
+
+
+def cmd_ls(cfg, args):
+    if not args:
+        die("usage: oc ls <space> [subpath]", 2)
+    alias, subpath = args[0], (args[1] if len(args) > 1 else "")
+    body = b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:">' \
+           b'<d:prop><d:displayname/><d:resourcetype/><d:getcontentlength/></d:prop>' \
+           b'</d:propfind>'
+    resp = request(cfg, "PROPFIND", dav_url(cfg, alias, subpath),
+                   data=body, headers={"Depth": "1", "Content-Type": "application/xml"},
+                   expect=(207,))
+    tree = ET.fromstring(resp.read())
+    ns = {"d": "DAV:"}
+    entries = []
+    for r in tree.findall("d:response", ns):
+        href = r.findtext("d:href", default="", namespaces=ns)
+        is_dir = r.find(".//d:resourcetype/d:collection", ns) is not None
+        name = urllib.request.unquote(href.rstrip("/").split("/")[-1])
+        if name:
+            entries.append(name + ("/" if is_dir else ""))
+    # The first entry is the folder itself — drop it.
+    for e in sorted(entries[1:]):
+        print(e)
+
+
+def cmd_put(cfg, args):
+    if len(args) < 2:
+        die("usage: oc put <space> <localfile> [asname]", 2)
+    alias, local = args[0], args[1]
+    asname = args[2] if len(args) > 2 else os.path.basename(local)
+    try:
+        with open(local, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        die(f"cannot read local file {local}: {exc}")
+    request(cfg, "PUT", dav_url(cfg, alias, asname), data=data,
+            headers={"Content-Type": "application/octet-stream"}, expect=(200, 201, 204))
+    print(f"uploaded {local} -> {alias}/{asname} ({len(data)} bytes)")
+
+
+def cmd_get(cfg, args):
+    if len(args) < 2:
+        die("usage: oc get <space> <remotefile> [dest]", 2)
+    alias, remote = args[0], args[1]
+    dest = args[2] if len(args) > 2 else os.path.basename(remote.rstrip("/"))
+    resp = request(cfg, "GET", dav_url(cfg, alias, remote), expect=(200,))
+    try:
+        with open(dest, "wb") as fh:
+            fh.write(resp.read())
+    except OSError as exc:
+        die(f"cannot write {dest}: {exc}")
+    print(f"downloaded {alias}/{remote} -> {dest}")
+
+
+COMMANDS = {"ls": cmd_ls, "put": cmd_put, "get": cmd_get, "spaces": cmd_spaces}
+
+USAGE = (
+    "oc — OpenCloud file helper\n"
+    "  oc ls  <space> [subpath]              list a folder in a shared space\n"
+    "  oc put <space> <localfile> [asname]   upload a local file into a space\n"
+    "  oc get <space> <remotefile> [dest]    download a file from a space\n"
+    "  oc spaces                             list the spaces the bot can access"
+)
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(USAGE)
+        sys.exit(0 if len(sys.argv) >= 2 else 2)
+    verb = sys.argv[1]
+    if verb not in COMMANDS:
+        die(f"unknown command '{verb}' — use: {', '.join(COMMANDS)}", 2)
+    COMMANDS[verb](load_config(), sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

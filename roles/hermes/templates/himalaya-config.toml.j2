@@ -1,0 +1,31 @@
+# {{ ansible_managed }} — roles/hermes/templates/himalaya-config.toml.j2
+# Himalaya CLI config for the agent's own mailbox. Secret-free on purpose:
+# auth.cmd reads the managed password FILE (not env — Hermes hard-scrubs
+# EMAIL_* from terminal sessions, see hermes-config.yaml.j2).
+
+[accounts.{{ hermes_himalaya_account_name }}]
+default = true
+email = "{{ hermes_email_address }}"
+display-name = "{{ hermes_himalaya_display_name }}"
+
+backend.type = "imap"
+backend.host = "{{ hermes_email_imap_host }}"
+backend.port = {{ hermes_email_imap_port }}
+backend.encryption.type = "tls"
+backend.login = "{{ hermes_email_address }}"
+backend.auth.type = "password"
+backend.auth.cmd = "cat /opt/data/.config/himalaya/password"
+
+message.send.backend.type = "smtp"
+message.send.backend.host = "{{ hermes_email_smtp_host }}"
+message.send.backend.port = {{ hermes_email_smtp_port }}
+message.send.backend.encryption.type = "start-tls"
+message.send.backend.login = "{{ hermes_email_address }}"
+message.send.backend.auth.type = "password"
+message.send.backend.auth.cmd = "cat /opt/data/.config/himalaya/password"
+
+# Mailbox folder aliases.
+folder.aliases.inbox = "INBOX"
+folder.aliases.sent = "Sent"
+folder.aliases.drafts = "Drafts"
+folder.aliases.trash = "Trash"

@@ -1,0 +1,16 @@
+---
+# handlers file for focus
+#
+# The app (app.py) is a SINGLE FILE bind-mounted into a long-lived container. When
+# its content changes, `ansible.builtin.copy` writes atomically (new inode), but the
+# compose file is unchanged — so the deploy task recreates nothing and the running
+# container keeps serving the OLD inode. Restart just this service to re-resolve the
+# mount to the freshly written file (the mosquitto/frigate/grocy-mcp single-file
+# pattern). focus.env changes need no handler: it's an env_file, so the deploy task
+# already recreates the container on a change.
+- name: Restart focus
+  community.docker.docker_compose_v2:
+    project_src: "{{ focus_docker_compose_dir }}"
+    state: restarted
+    services:
+      - "{{ focus_container_name }}"

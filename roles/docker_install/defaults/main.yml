@@ -1,0 +1,12 @@
+---
+# defaults file for docker_install
+
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# apt architecture for the Docker repo (amd64 / arm64).
+docker_apt_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"

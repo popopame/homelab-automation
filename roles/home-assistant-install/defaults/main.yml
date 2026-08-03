@@ -1,0 +1,32 @@
+---
+# defaults file for home-assistant-install
+
+home_assistant_docker_compose_dir: /srv/home-assistant
+
+# File ownership and permissions
+home_assistant_file_owner: root
+home_assistant_file_group: admin
+home_assistant_file_mode: '0771'
+
+# Container configuration
+home_assistant_container_name: home-assistant
+home_assistant_container_image: ghcr.io/home-assistant/home-assistant
+# Pin a real calver release (e.g. 2025.12.5) — NOT the rolling `stable` tag, which
+# has no "newer version" for Renovate to bump. Renovate opens an MR per new release.
+# renovate: datasource=docker depName=ghcr.io/home-assistant/home-assistant
+home_assistant_container_image_version: "2026.7.4"
+home_assistant_container_restart_policy: unless-stopped
+home_assistant_timezone: UTC
+
+# Device mounts
+home_assistant_devices:
+  - /dev/ttyUSB0:/dev/ttyUSB0
+
+# MQTT container configuration
+mqtt_container_image: eclipse-mosquitto
+# Pin a real release (e.g. 2.0.22) — NOT the rolling `latest` tag, so the version
+# is reproducible and Renovate can open an MR when a newer one ships.
+# renovate: datasource=docker depName=eclipse-mosquitto
+mqtt_container_image_version: "2.0.22"
+mqtt_container_restart_policy: unless-stopped
+mqtt_container_port: 1883

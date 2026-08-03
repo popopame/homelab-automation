@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/hermes) — do not edit on the host.
+#
+# iptables rules don't survive a reboot; without this unit the hermes container
+# would come back up (docker restart policy) with UNRESTRICTED egress until the
+# next `make deploy-server`. Runs the same script Ansible applies on change.
+[Unit]
+Description=Hermes container egress firewall (LAN lockdown)
+# After dockerd so DOCKER-USER exists and the bridge is being set up. Containers
+# restored by the restart policy may start seconds before this fires — the
+# agent does nothing autonomously at boot, so that window is acceptable.
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hermes-egress
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

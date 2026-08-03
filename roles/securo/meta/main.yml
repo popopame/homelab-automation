@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: operator
+  description: Deploy Securo (self-hosted personal finance manager) with docker compose
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - finance
+    - selfhosted
+    - docker
+    - securo
+
+dependencies: []

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }} — roles/hermes/templates/himalaya-send-mail.sh.j2
+# Foolproof mail sender for the agent: wraps `himalaya template send` so no
+# header/heredoc/quoting mistakes are possible.
+#   send-mail <to> <subject> [body words...]     plain-text body from args
+#   ... | send-mail <to> <subject>               plain-text body from stdin
+#   ... | send-mail --html <to> <subject>        HTML body (stdin or args) — sent
+#                                                 as multipart/alternative with an
+#                                                 auto text/plain fallback
+#
+# WHY --html exists: himalaya `template send` reads MML, not raw MIME, and with
+# no Content-Type it defaults to text/plain — so a piped HTML doc (or a hand-
+# built .eml) is transmitted verbatim as text and shown as raw source by the
+# recipient. --html wraps the body in the MML markers himalaya needs so it
+# compiles a real text/html part; never pipe raw MIME/.eml through this.
+set -euo pipefail
+
+html=0
+if [ "${1:-}" = "--html" ]; then
+  html=1
+  shift
+fi
+
+if [ "$#" -lt 2 ]; then
+  echo "usage: send-mail [--html] <to> <subject> [body...]  (body may also be piped on stdin)" >&2
+  exit 2
+fi
+
+to="$1"
+subject="$2"
+shift 2
+
+if [ "$#" -gt 0 ]; then
+  body="$*"
+else
+  body="$(cat)"
+fi
+
+if [ -z "$body" ]; then
+  echo "send-mail: refusing to send an empty body" >&2
+  exit 2
+fi
+
+from="${EMAIL_ADDRESS:-{{ hermes_email_address }}}"
+himalaya=/opt/data/.local/bin/himalaya
+config=/opt/data/.config/himalaya/config.toml
+
+if [ "$html" -eq 1 ]; then
+  # Best-effort plain-text fallback derived from the HTML: drop style/script,
+  # strip tags, decode a few common entities, squeeze blank lines. Crude on
+  # purpose — it only matters for clients that refuse to render HTML.
+  fallback="$(printf '%s' "$body" \
+    | sed -E 's#<(style|script)[^>]*>[^<]*</(style|script)>##gI' \
+    | sed -E 's/<[^>]+>//g' \
+    | sed -E 's/&nbsp;/ /g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&#39;/'"'"'/g; s/&quot;/"/g' \
+    | sed -E 's/[[:space:]]+$//' \
+    | cat -s)"
+  [ -z "$fallback" ] && fallback="(version HTML — voir le rendu graphique)"
+
+  # MML multipart/alternative: himalaya compiles this to proper MIME and sets
+  # the Content-Type headers itself. Mirrors the structure verified by hand.
+  {
+    printf 'From: %s\nTo: %s\nSubject: %s\n\n' "$from" "$to" "$subject"
+    printf '<#multipart type=alternative>\n'
+    printf '<#part type=text/plain>\n%s\n<#/part>\n' "$fallback"
+    printf '<#part type=text/html>\n%s\n<#/part>\n' "$body"
+    printf '<#/multipart>\n'
+  } | "$himalaya" -c "$config" template send
+else
+  # Absolute paths everywhere: the agent's terminal PATH doesn't include
+  # /opt/data/.local/bin, and -c pins the managed config — sending must work
+  # whatever PATH/HOME/env the calling context has.
+  printf 'From: %s\nTo: %s\nSubject: %s\n\n%s\n' \
+    "$from" "$to" "$subject" "$body" \
+    | "$himalaya" -c "$config" template send
+fi

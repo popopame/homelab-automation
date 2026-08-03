@@ -1,0 +1,5 @@
+---
+# handlers file for beszel
+#
+# No handler needed: beszel has no bind-mounted config file, so compose changes are
+# fully reconciled by the "Deploy beszel stack" task (docker_compose_v2 state: present).

@@ -1,0 +1,215 @@
+---
+# tasks file for backup
+
+# Fail fast rather than deploying a timer that fires nightly into a repo it can't
+# open — that failure would only surface at 03:00, in a log nobody reads.
+- name: Assert required backup secrets are set
+  ansible.builtin.assert:
+    that:
+      - backup_restic_password | length > 0
+      - backup_s3_access_key | length > 0
+      - backup_s3_secret_key | length > 0
+    fail_msg: >-
+      Missing required role inputs:
+      {{ 'backup_restic_password (generate: openssl rand -base64 48) ' if backup_restic_password | length == 0 else '' }}
+      {{ 'backup_s3_access_key / backup_s3_secret_key ' if backup_s3_access_key | length == 0 else '' }}.
+    quiet: true
+  when: backup_enabled
+
+# Not fatal: backups still run and still work. But a backup nobody monitors is
+# the classic way to discover, at restore time, that it broke months ago.
+- name: Warn when the backup dead-man's switch is unconfigured
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: backup_healthchecks_url is empty — nightly backups will run
+      UNMONITORED. A silent failure is the #1 DR trap (DISASTER-RECOVERY.md §1.5).
+      Create a check at https://healthchecks.io and set backup_healthchecks_url.
+  when: backup_enabled and backup_healthchecks_url | length == 0
+
+# sqlite3: for `VACUUM INTO` snapshots of the Grocy/Homebox DBs.
+# bzip2:   restic ships its linux binary as a bare .bz2.
+# curl:    healthchecks pings.
+# Installed on the host rather than shelled out to a throwaway container on
+# purpose: an earlier draft ran `apk add sqlite` inside alpine on every run,
+# which makes the 03:00 backup depend on the alpine repos being reachable.
+- name: Install backup tool dependencies
+  ansible.builtin.apt:
+    name:
+      - sqlite3
+      - bzip2
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: backup_enabled
+
+- name: Create backup directory in {{ backup_dir }}
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+  when: backup_enabled
+
+# --- restic binary (pinned + checksummed; the himalaya pattern) -----------------
+
+- name: Download restic release (version + checksum pinned)
+  ansible.builtin.get_url:
+    url: "https://github.com/restic/restic/releases/download/v{{ backup_restic_version }}/restic_{{ backup_restic_version }}_linux_amd64.bz2"
+    dest: "{{ backup_dir }}/restic-{{ backup_restic_version }}.bz2"
+    checksum: "sha256:{{ backup_restic_sha256 }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: backup_enabled
+
+# Versioned target + `creates:` → idempotent, and a version bump re-extracts
+# instead of silently keeping the old binary.
+- name: Unpack restic binary
+  ansible.builtin.shell: >-
+    bunzip2 -kfc {{ backup_dir }}/restic-{{ backup_restic_version }}.bz2
+    > {{ backup_restic_bin }}-{{ backup_restic_version }}
+  args:
+    creates: "{{ backup_restic_bin }}-{{ backup_restic_version }}"
+  when: backup_enabled
+
+- name: Set restic binary permissions
+  ansible.builtin.file:
+    path: "{{ backup_restic_bin }}-{{ backup_restic_version }}"
+    owner: root
+    group: root
+    mode: '0755'
+  when: backup_enabled
+
+# Symlink so {{ backup_restic_bin }} is stable while the real file stays
+# version-tagged (rollback = repoint the link). No owner/group here on purpose:
+# chown-ing a symlink is a no-op that some module versions still report as
+# changed, and a no-op apply must be changed=0.
+- name: Link restic into place
+  ansible.builtin.file:
+    src: "{{ backup_restic_bin }}-{{ backup_restic_version }}"
+    dest: "{{ backup_restic_bin }}"
+    state: link
+  when: backup_enabled
+
+# --- credentials + script -------------------------------------------------------
+
+- name: Install backup environment file (repo password + delete-less S3 key)
+  ansible.builtin.template:
+    src: backup.env.j2
+    dest: "{{ backup_env_file }}"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  when: backup_enabled
+
+- name: Install homelab-backup script
+  ansible.builtin.template:
+    src: homelab-backup.sh.j2
+    dest: "{{ backup_script }}"
+    owner: root
+    group: root
+    mode: '0755'
+  when: backup_enabled
+
+# --- repository init ------------------------------------------------------------
+# Self-initialising so a Scenario C rebuild (fresh host, empty bucket) needs no
+# manual step. `cat config` is the cheap "does the repo exist" probe; it is
+# read-only, hence safe to actually run under --check.
+- name: Check whether the restic repository is initialised
+  ansible.builtin.shell: |
+    set -a; . {{ backup_env_file }}; set +a
+    {{ backup_restic_bin }} cat config >/dev/null 2>&1
+  register: backup_repo_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: backup_enabled
+
+# `restic init` needs only writes, so the delete-less key can do it (verified).
+- name: Initialise the restic repository
+  ansible.builtin.shell: |
+    set -a; . {{ backup_env_file }}; set +a
+    {{ backup_restic_bin }} init
+  when: backup_enabled and backup_repo_check.rc | default(1) != 0
+
+# --- systemd --------------------------------------------------------------------
+
+- name: Install backup failure-reporter unit
+  ansible.builtin.template:
+    src: homelab-backup-failure.service.j2
+    dest: /etc/systemd/system/homelab-backup-failure.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: backup_failure_unit
+  when: backup_enabled and backup_healthchecks_url | length > 0
+
+- name: Install backup service unit
+  ansible.builtin.template:
+    src: homelab-backup.service.j2
+    dest: /etc/systemd/system/homelab-backup.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: backup_service_unit
+  when: backup_enabled
+
+- name: Install backup timer unit
+  ansible.builtin.template:
+    src: homelab-backup.timer.j2
+    dest: /etc/systemd/system/homelab-backup.timer
+    owner: root
+    group: root
+    mode: '0644'
+  register: backup_timer_unit
+  when: backup_enabled
+
+# Only the TIMER is enabled: the service is fired by it (enabling a oneshot
+# service with WantedBy=multi-user.target would also run a backup on every boot).
+- name: Enable backup timer
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: >-
+      {{ (backup_service_unit is changed) or (backup_timer_unit is changed)
+         or (backup_failure_unit is defined and backup_failure_unit is changed) }}
+  when: backup_enabled
+
+# --- teardown (backup_enabled: false) -------------------------------------------
+# Without this, disabling the role in the repo would leave a timer quietly firing
+# on the host with nothing in git explaining it.
+
+- name: Look for a previously installed backup timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/homelab-backup.timer
+  register: backup_timer_file
+  when: not backup_enabled
+
+- name: Disable backup timer (backups disabled)
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    enabled: false
+    state: stopped
+  when: not backup_enabled and backup_timer_file.stat.exists
+
+- name: Remove backup units and script (backups disabled)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/homelab-backup.timer
+    - /etc/systemd/system/homelab-backup.service
+    - /etc/systemd/system/homelab-backup-failure.service
+    - "{{ backup_script }}"
+    - "{{ backup_env_file }}"
+  register: backup_teardown
+  when: not backup_enabled
+
+- name: Reload systemd after backup teardown
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not backup_enabled and backup_teardown is changed

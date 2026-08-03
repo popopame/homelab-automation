@@ -1,0 +1,22 @@
+# More info at https://github.com/pi-hole/docker-pi-hole/ and https://docs.pi-hole.net/
+# Pi-hole runs with host networking: DNS is served on the host's port 53 and the
+# web UI on port 80. Host mode ignores `ports:` mappings, so they are intentionally
+# omitted (mapping them here is what silently broke the previous compose file).
+services:
+  pihole:
+    container_name: {{ pihole_container_name }}
+    image: {{ pihole_container_image }}:{{ pihole_container_image_version }}
+    network_mode: "host"
+    environment:
+      TZ: '{{ pihole_timezone }}'
+      WEBPASSWORD: '{{ pihole_web_admin_password }}'
+      # Web UI off :80 so Traefik can own host :80 (see roles/traefik).
+      FTLCONF_webserver_port: '{{ pihole_webserver_port }}'
+      # Local DNS records (dns.hosts) managed from the repo — read-only in the UI.
+      # Entries are ";"-separated; each is "IP domain".
+      FTLCONF_dns_hosts: '{{ pihole_dns_records | join(";") }}'
+    # Volumes store your data between container upgrades
+    volumes:
+      - '{{ pihole_docker_compose_dir }}/etc-pihole:/etc/pihole'
+      - '{{ pihole_docker_compose_dir }}/etc-dnsmasq.d:/etc/dnsmasq.d'
+    restart: {{ pihole_container_restart_policy }}

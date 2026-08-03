@@ -1,0 +1,43 @@
+---
+# tasks file for traefik
+
+- name: Create traefik folder in {{ traefik_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ traefik_docker_compose_dir }}"
+    state: directory
+    owner: "{{ traefik_file_owner }}"
+    group: "{{ traefik_file_group }}"
+    mode: "{{ traefik_file_mode }}"
+
+# Static config: read once at startup, so a change must restart the container.
+- name: Render traefik static config (traefik.yml)
+  ansible.builtin.template:
+    src: traefik.yml.j2
+    dest: "{{ traefik_docker_compose_dir }}/traefik.yml"
+    owner: "{{ traefik_file_owner }}"
+    group: "{{ traefik_file_group }}"
+    mode: '0644'
+  notify: Restart traefik
+
+# Dynamic config: the file provider watches it and hot-reloads — no handler/restart.
+- name: Render traefik dynamic config (dynamic.yml)
+  ansible.builtin.template:
+    src: traefik-dynamic.yml.j2
+    dest: "{{ traefik_docker_compose_dir }}/dynamic.yml"
+    owner: "{{ traefik_file_owner }}"
+    group: "{{ traefik_file_group }}"
+    mode: '0644'
+
+- name: Create traefik docker-compose file
+  ansible.builtin.template:
+    src: traefik-docker-compose.j2
+    dest: "{{ traefik_docker_compose_dir }}/compose.yaml"
+    owner: "{{ traefik_file_owner }}"
+    group: "{{ traefik_file_group }}"
+    mode: "{{ traefik_file_mode }}"
+
+- name: Deploy traefik stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ traefik_docker_compose_dir }}"
+    state: present
+    pull: missing

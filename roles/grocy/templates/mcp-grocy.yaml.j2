@@ -1,0 +1,29 @@
+---
+# {{ ansible_managed }}
+# mcp-grocy tool configuration, rendered by roles/grocy from grocy_mcp_enabled_tools.
+#
+# mcp-grocy is default-DENY: without this file it enables ZERO tools. So this file is
+# the server-side safety boundary for the LAN-UNAUTHENTICATED MCP endpoint on
+# :{{ grocy_mcp_port }} — it bounds BOTH consumers (agent via Hermes and Codex
+# via .mcp.json). Only the tools listed below are exposed; every other mcp-grocy tool
+# (stock mutations, cooking, chore/battery execution, undo, label printing, and the
+# arbitrary-API passthrough system_dev_*) stays disabled. Edit the list in
+# roles/grocy/defaults/main.yml, not here.
+#
+# The Grocy API key is injected via the GROCY_API_KEY env var (compose) and is
+# deliberately NOT written into this on-disk file. server/grocy below mirror the
+# compose env so the endpoint stays up regardless of the loader's yaml-vs-env
+# precedence (mcp-grocy's server.enable_http_server defaults to false).
+server:
+  enable_http_server: true
+  http_server_port: 8080
+  http_cors_origin: "*"
+
+grocy:
+  base_url: {{ grocy_mcp_internal_url }}
+
+tools:
+{% for tool in grocy_mcp_enabled_tools %}
+  {{ tool }}:
+    enabled: true
+{% endfor %}

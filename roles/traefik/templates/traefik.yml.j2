@@ -1,0 +1,55 @@
+# Managed by Ansible (roles/traefik) — STATIC config, read once at startup.
+# A change here triggers the role's "Restart traefik" handler (static config is
+# not hot-reloadable, unlike the file provider's dynamic.yml).
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":{{ traefik_http_port }}"
+{% if traefik_acme_enabled %}
+  websecure:
+    address: ":{{ traefik_https_port }}"
+{% endif %}
+
+{% if traefik_dashboard_enabled %}
+api:
+  dashboard: true
+{% endif %}
+
+{% if traefik_acme_enabled %}
+# Let's Encrypt via the Gandi LiveDNS DNS-01 challenge (lego reads the token from the
+# GANDIV5_PERSONAL_ACCESS_TOKEN env var, set on the container in the compose file).
+# No inbound reachability needed — issuance/renewal is done entirely over Gandi's API.
+# A wildcard certificate is requested for {{ traefik_acme_wildcard_domain }}, which
+# covers all services on {{ public_domain }}.
+certificatesResolvers:
+  {{ traefik_acme_resolver }}:
+    acme:
+      email: "{{ traefik_acme_email }}"
+      storage: /acme/acme.json
+      dnsChallenge:
+        provider: {{ traefik_acme_dns_provider }}
+{% if traefik_acme_dns_resolvers %}
+        # Do the zone/SOA lookup + propagation check against PUBLIC recursive DNS, NOT
+        # the host resolver (Pi-hole). Pi-hole holds local {{ public_domain }} records,
+        # so it answers authoritatively for those names and would SERVFAIL the SOA lookup
+        # for the {{ public_domain }} zone ("could not find zone for domain"). These
+        # bypass it so lego finds Gandi's real nameservers.
+        resolvers:
+{% for ns in traefik_acme_dns_resolvers %}
+          - "{{ ns }}"
+{% endfor %}
+{% endif %}
+{% endif %}
+
+providers:
+  # Routers/services come from dynamic.yml; `watch` hot-reloads it (no restart).
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+
+log:
+  level: INFO
+accessLog: {}

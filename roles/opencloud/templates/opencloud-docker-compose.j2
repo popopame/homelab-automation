@@ -1,0 +1,44 @@
+# OpenCloud file sync & share, rendered from roles/opencloud. SINGLE-CONTAINER
+# deployment (the shape the project documents): the entrypoint runs `opencloud init`
+# once — self-generating all internal service secrets into the config volume — then
+# `opencloud server`. The `|| true` makes re-starts idempotent (init sees the
+# existing config and exits). Behind Traefik, which terminates TLS and proxies plain
+# HTTP to :9200, so PROXY_TLS is false. Config + data live on the dedicated LVM mount
+# at /srv/opencloud (see CLAUDE.md disk-layout note). Runs as
+# {{ opencloud_puid }}:{{ opencloud_pgid }}; the published port binds to the LAN IP only.
+services:
+  {{ opencloud_container_name }}:
+    image: {{ opencloud_image }}:{{ opencloud_image_version }}
+    container_name: {{ opencloud_container_name }}
+    restart: {{ opencloud_restart_policy }}
+    user: "{{ opencloud_puid }}:{{ opencloud_pgid }}"
+    entrypoint: ["/bin/sh"]
+    command: ["-c", "opencloud init || true; opencloud server"]
+    ports:
+      - "{{ opencloud_host_ip }}:{{ opencloud_port }}:9200"
+    environment:
+      OC_URL: "{{ opencloud_url }}"
+      OC_INSECURE: "{{ opencloud_insecure | string | lower }}"
+      OC_LOG_LEVEL: "{{ opencloud_log_level }}"
+{% if opencloud_extra_run_services | length > 0 %}
+      # Services NOT in the default supervised set, started in addition to it.
+      # `auth-app` issues App Tokens (user-scoped, WebDAV basic-auth passwords) —
+      # off by default (opencloud-eu/opencloud#2530); needed so the agent bot user
+      # can authenticate to WebDAV/Graph without a browser OIDC flow.
+      OC_ADD_RUN_SERVICES: "{{ opencloud_extra_run_services }}"
+{% endif %}
+      PROXY_TLS: "false"
+      PROXY_HTTP_ADDR: "0.0.0.0:9200"
+      IDM_CREATE_DEMO_USERS: "{{ opencloud_create_demo_users | string | lower }}"
+      IDM_ADMIN_PASSWORD: "{{ opencloud_admin_password }}"
+    volumes:
+      - "{{ opencloud_config_dir }}:/etc/opencloud"
+      - "{{ opencloud_data_dir }}:/var/lib/opencloud"
+{% if opencloud_self_resolve_ip | length > 0 %}
+    extra_hosts:
+      - "{{ opencloud_public_host }}:{{ opencloud_self_resolve_ip }}"
+{% endif %}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ opencloud_mem_limit }}
+    pids_limit: {{ opencloud_pids_limit }}

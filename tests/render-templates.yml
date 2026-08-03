@@ -1,0 +1,24 @@
+---
+- name: Render parameterized templates without contacting infrastructure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    frigate_cameras: {}
+    wireguard_server_ip: 10.44.0.1
+    wireguard_subnet: 10.44.0.0/24
+    wireguard_port: 51820
+    wireguard_server_private_key: EXAMPLE_PRIVATE_KEY
+    wireguard_peers: []
+  tasks:
+    - name: Render Frigate configuration
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/frigate-install/templates/frigate-config.j2"
+        dest: /tmp/homelab-automation-frigate.yml
+        mode: "0600"
+
+    - name: Render WireGuard server configuration
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/wireguard/templates/wg0.conf.j2"
+        dest: /tmp/homelab-automation-wg0.conf
+        mode: "0600"

@@ -1,0 +1,31 @@
+---
+# handlers file for opencve
+#
+# Image / port / compose-env (docker/.env) changes live in the compose config and are
+# reconciled by the "Deploy opencve stack" task, so those templates get no notify.
+# These handlers exist ONLY for the files bind-mounted read-only into long-lived
+# containers, whose content change compose can't detect — each is scoped to just the
+# service(s) that read the changed file.
+
+- name: Restart opencve webserver
+  community.docker.docker_compose_v2:
+    project_src: "{{ opencve_compose_project_dir }}"
+    state: restarted
+    services:
+      - webserver
+
+- name: Restart opencve nginx
+  community.docker.docker_compose_v2:
+    project_src: "{{ opencve_compose_project_dir }}"
+    state: restarted
+    services:
+      - nginx
+
+- name: Restart opencve airflow
+  community.docker.docker_compose_v2:
+    project_src: "{{ opencve_compose_project_dir }}"
+    state: restarted
+    services:
+      - airflow-webserver
+      - airflow-scheduler
+      - airflow-worker

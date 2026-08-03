@@ -1,0 +1,126 @@
+---
+# defaults file for backup
+#
+# Nightly off-site backup of every stateful, non-reproducible thing on the box,
+# into a restic repo on Scaleway Object Storage. See ../../DISASTER-RECOVERY.md
+# for the plan and roles/backup/README.md for the "why" behind the split below.
+#
+# THE ONE THING TO UNDERSTAND: this host can BACK UP but cannot DELETE.
+# The S3 key it gets (vault_backup_scw_*, minted by tofu/object_storage_backup.tf)
+# holds ObjectStorage{BucketsRead,ObjectsRead,ObjectsWrite} and deliberately NOT
+# *ObjectsDelete* — so a compromised host cannot erase its own backups. The
+# consequence is not cosmetic: `restic forget`/`prune`/`unlock` all need delete
+# and FAIL here (verified: forget exits 11, AccessDenied). Retention therefore
+# runs from the WORKSTATION via scripts/backup-maintenance, never from a timer on
+# this host. Do not "fix" a growing repo by adding forget/prune below.
+
+backup_enabled: true
+
+# --- restic binary (pinned + checksummed, same pattern as hermes/himalaya) -----
+# Upstream ships a bare .bz2 (not a tarball), hence the bunzip2 step in tasks.
+# Bump BOTH together; checksum is from the release's SHA256SUMS file.
+backup_restic_version: "0.19.1"
+backup_restic_sha256: "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c"
+backup_restic_bin: /usr/local/bin/restic
+
+# --- paths --------------------------------------------------------------------
+backup_dir: /srv/backup
+backup_script: /usr/local/sbin/homelab-backup
+# Holds the repo password + S3 keys. root:root 0600 — the script sources it, so
+# the job is root-only by construction.
+backup_env_file: /srv/backup/backup.env
+
+# --- repository ---------------------------------------------------------------
+# Bucket created by tofu/object_storage_backup.tf (output: restic_repository).
+backup_repository: ""
+
+# Losing this password = losing every backup. It is recoverable ONLY via
+# .vault_pass, so back that up (DISASTER-RECOVERY.md §1.1).
+backup_restic_password: ""
+
+# The delete-less key. NEVER put vault_scw_s3_admin_* here — that privileged key
+# is workstation-only, and rendering it onto the host would defeat the whole
+# point of the no-delete design above.
+backup_s3_access_key: ""
+backup_s3_secret_key: ""
+
+# --- schedule -----------------------------------------------------------------
+# Persistent=true in the timer → a run missed while the box was off fires at the
+# next boot rather than silently skipping a day.
+backup_oncalendar: "*-*-* 03:00:00"
+backup_randomized_delay_sec: "15m"
+
+# --- what to back up ----------------------------------------------------------
+# All three expose POSTGRES_USER/POSTGRES_DB in their env, so one loop covers
+# them (verified on the host 2026-07-15).
+backup_postgres_containers:
+  - securo-db
+  - litellm-db
+  - miniflux-db
+
+# SQLite databases, snapshotted with `VACUUM INTO` — never copied live.
+# Homebox makes this non-negotiable: its homebox.db is ~4 KB while homebox.db-wal
+# is ~2.2 MB, i.e. essentially ALL the data sits in the WAL. A naive file copy
+# would back up an empty database and look like it worked.
+# `volume:` resolves via `docker volume inspect` at run time; `path:` is literal.
+backup_sqlite_sources:
+  - name: grocy.db
+    path: /srv/grocy/config/data/grocy.db   # NOT /srv/grocy/config/grocy.db
+  - name: homebox.db
+    volume: homebox_homebox-data
+    file: homebox.db
+  - name: navidrome.db
+    path: /srv/navidrome/data/navidrome.db   # on the dedicated nvme mount
+
+# Plain file/directory trees. Backed up as directories, NOT tar'd first: restic
+# dedups per-file, and wrapping in a tarball (as an earlier draft of the DR plan
+# suggested) defeats that and re-uploads the whole blob on any change.
+# `volume:` entries resolve through `docker volume inspect`.
+backup_file_sources:
+  - name: hermes-data
+    path: /srv/hermes/data
+    # What's worth keeping here is the agent's STATE — state.db, memories,
+    # sessions, skills, SOUL.md (~50 MB). Everything below is a re-downloadable
+    # toolchain/package cache the agent installed for itself, and it dominated
+    # the backup: measured 2026-07-15, data/ was 2.0 GB of which home/.rustup
+    # was 1.4 GB and home/.cargo 361 MB — ~10x the real payload, and it churns
+    # on every cargo build, so it would re-upload for no recovery value.
+    # Same category as venv/embedding_models: reproducible, therefore excluded.
+    excludes:
+      - /srv/hermes/data/venv          # reproducible: recreated by roles/hermes
+      - "*/embedding_models/*"         # re-downloadable model weights
+      - /srv/hermes/data/home/.rustup  # rust toolchain — `rustup` reinstalls it
+      - /srv/hermes/data/home/.cargo   # cargo registry/build cache
+      - /srv/hermes/data/home/.cache   # uv / pip / misc download caches
+  - name: wireguard-config
+    path: /srv/wireguard/config        # keys are also in the vault; belt + braces
+  - name: securo-attachments
+    volume: securo_attachments
+  # OpenCloud (on the dedicated LVM mount). config/ holds the init-generated secrets
+  # (opencloud.yaml) — losing it orphans the encrypted data, so it's non-negotiable;
+  # data/ is the user files. The music library on navidrome is deliberately NOT here
+  # (the files are the source of truth — see roles/navidrome/README.md).
+  - name: opencloud-config
+    path: /srv/opencloud/config
+  - name: opencloud-data
+    path: /srv/opencloud/data
+
+# Home Assistant writes its OWN consistent backup tarballs here; restic just
+# versions them. Skipped without failing if the directory is absent — which it
+# currently IS, because HA scheduled backups are not enabled yet
+# (DISASTER-RECOVERY.md §1.7 is still an open manual step).
+backup_ha_backups_dir: /srv/home-assistant/config/backups
+
+# --- monitoring ---------------------------------------------------------------
+# Dead-man's switch (DISASTER-RECOVERY.md §1.5). Empty = no pings, and the role
+# will warn. Set to a healthchecks.io (or self-hosted) check URL WITHOUT a
+# trailing slash; the script appends /start and /fail.
+# Deliberately not vaulted: a check URL is a low-value capability token (it can
+# only mark a check up/down), and keeping it in plain vars makes the wiring
+# visible. Move it to the vault if that ever stops being true.
+backup_healthchecks_url: ""
+
+# --- retention (informational — NOT applied by this host) ----------------------
+# Consumed by scripts/backup-maintenance from the workstation. Kept here so the
+# repo states the policy in one place. Confirmed with the owner 2026-07-14.
+backup_keep_daily: 15

@@ -1,0 +1,45 @@
+# Grocy (groceries & household ERP) plus its MCP sidecar, rendered from
+# roles/grocy. The MCP sidecar reaches Grocy over the compose network by container
+# name and re-exposes Grocy's REST API as a streamable-HTTP MCP endpoint on
+# {{ grocy_mcp_port }}{{ grocy_mcp_path }} for Hermes/agent and Codex. Both
+# published ports bind to the LAN IP only. The sidecar is omitted until the Grocy
+# API key exists (minted in the UI on first run — see the role README).
+services:
+  {{ grocy_container_name }}:
+    image: {{ grocy_image }}:{{ grocy_image_version }}
+    container_name: {{ grocy_container_name }}
+    restart: {{ grocy_restart_policy }}
+    environment:
+      PUID: "{{ grocy_puid }}"
+      PGID: "{{ grocy_pgid }}"
+      TZ: "{{ grocy_tz }}"
+      # External barcode lookup (OpenFoodFacts by default). GROCY_<SETTING> overrides the
+      # matching Setting() in the container's data/config.php, so this stays repo-managed
+      # instead of a hand-edit that a rebuild would drop. Empty value disables lookups.
+      GROCY_STOCK_BARCODE_LOOKUP_PLUGIN: "{{ grocy_barcode_lookup_plugin }}"
+    ports:
+      - "{{ grocy_host_ip }}:{{ grocy_port }}:80"
+    volumes:
+      - {{ grocy_docker_compose_dir }}/config:/config
+{% if grocy_api_key | length > 0 %}
+
+  {{ grocy_mcp_container_name }}:
+    image: {{ grocy_mcp_image }}:{{ grocy_mcp_image_version }}
+    container_name: {{ grocy_mcp_container_name }}
+    restart: {{ grocy_restart_policy }}
+    ports:
+      - "{{ grocy_host_ip }}:{{ grocy_mcp_port }}:8080"
+    environment:
+      GROCY_BASE_URL: "{{ grocy_mcp_internal_url }}"
+      GROCY_API_KEY: "{{ grocy_api_key }}"
+      ENABLE_HTTP_SERVER: "true"
+      HTTP_SERVER_PORT: "8080"
+    volumes:
+      # Tool allowlist (default-deny). Read at startup; a content change restarts just
+      # this service via the "Restart grocy-mcp" handler (single-file mount + restart,
+      # the mosquitto pattern). Must exist before the container starts, or Docker would
+      # auto-create the bind source as a directory — the render task runs first.
+      - {{ grocy_docker_compose_dir }}/mcp-grocy.yaml:/app/mcp-grocy.yaml:ro
+    depends_on:
+      - {{ grocy_container_name }}
+{% endif %}

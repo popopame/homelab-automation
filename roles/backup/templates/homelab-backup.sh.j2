@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/backup) — do not edit on the host.
+#
+# Nightly off-site backup into the restic repo on Scaleway Object Storage.
+# Run by homelab-backup.service (systemd timer), or by hand as root.
+#
+# SCOPE: this script only ever WRITES. No forget, no prune, no unlock — the S3
+# key here has no delete permission and those commands fail with AccessDenied by
+# design. Retention lives in scripts/backup-maintenance on the workstation.
+# See roles/backup/README.md.
+
+set -euo pipefail
+umask 077
+
+ENV_FILE="{{ backup_env_file }}"
+RESTIC="{{ backup_restic_bin }}"
+HC_URL="{{ backup_healthchecks_url }}"
+
+if [ ! -r "$ENV_FILE" ]; then
+  echo "FATAL: cannot read $ENV_FILE (run as root)" >&2
+  exit 1
+fi
+# RESTIC_REPOSITORY / RESTIC_PASSWORD / AWS_* — exported for restic.
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
+
+# STABLE staging path, deliberately not `mktemp -d`. restic groups snapshots by
+# (host, paths): a random staging dir would put every night's grocy.db in its own
+# group, so `forget --keep-daily 15` would keep all of them forever and retention
+# would silently never apply. A fixed path also gives parent-snapshot detection
+# something to match, and makes the restore path predictable.
+STAGE="{{ backup_dir }}/staging"
+mkdir -p "$STAGE"
+# Staged DB copies are real data — never leave them lying around on the host.
+trap 'rm -f "$STAGE"/*.db' EXIT
+
+log() { echo "[$(date -Is)] $*"; }
+
+# Ping the dead-man's switch. Never let a monitoring hiccup fail the backup
+# itself — hence the `|| true`.
+hc() {
+  [ -n "$HC_URL" ] || return 0
+  curl -fsS -m 10 --retry 3 -o /dev/null "${HC_URL}${1-}" 2>/dev/null || true
+}
+
+# restic prints "error while unlocking: ... Access Denied" on EVERY run because
+# it removes its lock at the end and our key cannot delete. The backup itself has
+# already been written at that point and restic still exits 0 (verified against
+# the live bucket, restic 0.19.1). Filter that one known line so real errors stay
+# visible in `journalctl -u homelab-backup`, and keep restic's exit code (not
+# grep's) via PIPESTATUS.
+run_restic() {
+  local rc
+  set +e
+  "$RESTIC" "$@" 2>&1 | grep -v -e 'error while unlocking' -e 'failed: client.RemoveObject: Access Denied'
+  rc=${PIPESTATUS[0]}
+  set -e
+  return "$rc"
+}
+
+# Resolve a docker named volume to its host path.
+volume_path() {
+  docker volume inspect -f '{% raw %}{{ .Mountpoint }}{% endraw %}' "$1"
+}
+
+hc /start
+log "=== homelab backup starting ==="
+
+# --- A. Postgres --------------------------------------------------------------
+# --stdin-from-command makes restic RUN the dump and abort the snapshot if it
+# exits non-zero. The obvious `pg_dump | restic --stdin` is a trap: a dump that
+# dies halfway still yields a perfectly valid snapshot containing a TRUNCATED
+# dump, and you find out at restore time.
+{% for c in backup_postgres_containers %}
+log "postgres: {{ c }}"
+run_restic backup \
+  --stdin-from-command \
+  --stdin-filename "{{ c }}.dump" \
+  --tag pg --tag "{{ c }}" \
+  -- docker exec "{{ c }}" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"'
+{% endfor %}
+
+# --- B. SQLite ----------------------------------------------------------------
+# VACUUM INTO produces a consistent, fully-checkpointed copy (WAL contents
+# included) without stopping the container. Opened read-only (mode=ro) so we can
+# never write to — or leave root-owned journal artifacts beside — a live DB that
+# a container owns as another uid.
+sqlite_snapshot() { # $1=source db  $2=destination file
+  sqlite3 "file:${1}?mode=ro" "VACUUM INTO '${2}'"
+}
+{% for db in backup_sqlite_sources %}
+{% if db.volume is defined %}
+log "sqlite: {{ db.name }} (volume {{ db.volume }})"
+SRC="$(volume_path '{{ db.volume }}')/{{ db.file }}"
+{% else %}
+log "sqlite: {{ db.name }}"
+SRC="{{ db.path }}"
+{% endif %}
+if [ -f "$SRC" ]; then
+  rm -f "$STAGE/{{ db.name }}"          # VACUUM INTO refuses an existing target
+  sqlite_snapshot "$SRC" "$STAGE/{{ db.name }}"
+  run_restic backup "$STAGE/{{ db.name }}" --tag sqlite --tag "{{ db.name }}"
+  rm -f "$STAGE/{{ db.name }}"
+else
+  echo "WARNING: {{ db.name }} not found at $SRC — skipping" >&2
+fi
+{% endfor %}
+
+# --- C. Files / volumes -------------------------------------------------------
+{% for f in backup_file_sources %}
+{% if f.volume is defined %}
+log "files: {{ f.name }} (volume {{ f.volume }})"
+SRC="$(volume_path '{{ f.volume }}')"
+{% else %}
+log "files: {{ f.name }}"
+SRC="{{ f.path }}"
+{% endif %}
+if [ -e "$SRC" ]; then
+  run_restic backup "$SRC" --tag files --tag "{{ f.name }}" \
+{% for ex in f.excludes | default([]) %}
+    --exclude '{{ ex }}' \
+{% endfor %}
+    --exclude-caches
+else
+  echo "WARNING: {{ f.name }} not found at $SRC — skipping" >&2
+fi
+{% endfor %}
+
+# --- D. Home Assistant --------------------------------------------------------
+# HA makes its own consistent tarballs (recorder SQLite included); we only
+# version them. Absent until HA's scheduled backups are switched on — a warning,
+# not a failure, so the rest of the backup still runs.
+if [ -d "{{ backup_ha_backups_dir }}" ]; then
+  log "home-assistant: {{ backup_ha_backups_dir }}"
+  run_restic backup "{{ backup_ha_backups_dir }}" --tag ha
+else
+  echo "WARNING: {{ backup_ha_backups_dir }} missing — HA scheduled backups not enabled yet (DISASTER-RECOVERY.md §1.7)" >&2
+fi
+
+# --- E. NO forget/prune here ---------------------------------------------------
+# Intentionally absent. See the header and roles/backup/README.md.
+
+log "=== homelab backup finished OK ==="
+hc

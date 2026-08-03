@@ -1,0 +1,6 @@
+{
+  "_comment": "{{ ansible_managed }} — roles/hermes/templates/oc-config.json.j2. Config for the `oc` OpenCloud helper. SECRET-FREE on purpose: the App Token lives in the sibling `pass` file (root-owned), never here. `spaces` maps a friendly alias to the space's OpenCloud display name; `oc` resolves it to the drive via the Graph API, so no space IDs are pinned.",
+  "url": "{{ hermes_opencloud_url }}",
+  "user": "{{ hermes_opencloud_user }}",
+  "spaces": {{ hermes_opencloud_spaces | to_nice_json(indent=4) | indent(2) }}
+}

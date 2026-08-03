@@ -1,0 +1,79 @@
+---
+# defaults file for wireguard
+#
+# "Road warrior" WireGuard VPN for remote access to the homelab, as a docker
+# compose stack (lscr.io/linuxserver/wireguard). Inbound path: the edge router's
+# public IPv4 → a manual UDP forwarding rule
+# {{ wireguard_port }} → {{ wireguard_host_ip }}) → the published container port.
+# The repo is the source of truth for ALL keys and peer configs (private keys in
+# the vault, templated wg0.conf + client configs) — the image's PEERS/SERVERURL
+# auto-generation is deliberately unused, so a rebuilt host serves the exact same
+# tunnel and existing clients reconnect unchanged.
+#
+# Design note (why clients route a /32, not the LAN): every service lives on
+# this one host behind Traefik, so clients only route {{ wireguard_host_ip }}/32
+# + the tunnel subnet. A /32 is more specific than any remote coffee-shop/office
+# 192.0.2.0/24 route, so the tunnel keeps working even from a colliding
+# remote LAN — the usual RFC1918-overlap failure mode just doesn't apply.
+
+wireguard_docker_compose_dir: /srv/wireguard
+
+# File ownership and permissions (mirrors the other service roles) — for the
+# compose dir itself. The config/ subtree is owned by the container's PUID/PGID
+# instead (see tasks/main.yml): the lsio image chowns /config at startup, so
+# root-owned files there would flap ownership every apply (CLAUDE.md uid trap).
+wireguard_file_owner: root
+wireguard_file_group: admin
+wireguard_file_mode: '0771'
+
+# Image. Pin to a specific build for reproducible deploys — check
+# https://github.com/linuxserver/docker-wireguard/releases for newer tags.
+wireguard_image: lscr.io/linuxserver/wireguard
+# renovate: datasource=docker depName=lscr.io/linuxserver/wireguard versioning=loose
+wireguard_image_version: 1.0.20260223
+
+wireguard_container_name: wireguard
+wireguard_restart_policy: unless-stopped
+
+# uid/gid the lsio container runs as and chowns /config to. 1000:1000 = operator
+# on this host (`id operator`), same as roles/hermes.
+wireguard_puid: 1000
+wireguard_pgid: 1000
+wireguard_timezone: UTC
+
+# UDP listen port, published on the LAN IP (hermes precedent: never 0.0.0.0).
+# The router forwarding rule must target exactly this IP:port.
+wireguard_port: 51820
+wireguard_host_ip: "{{ homelab_host_ip }}"
+
+# Public endpoint clients dial. Keep the real endpoint in private inventory.
+wireguard_endpoint: ""
+
+# Tunnel address space. Choose a range that does not
+# collide with the LAN, the docker bridges (172.16/12), or plausible remote
+# networks.
+wireguard_subnet: 10.44.0.0/24
+wireguard_server_ip: 10.44.0.1
+
+wireguard_server_private_key: ""
+wireguard_server_public_key: ""
+
+# DNS pushed to clients: Pi-hole on the host. Resolves the *.home names AND the
+# split-horizon *.example.com names to the LAN IP, so remote clients get the
+# full Traefik experience (HTTPS included) exactly as at home.
+wireguard_client_dns: "{{ wireguard_host_ip }}"
+
+# What client tunnels route (split tunnel): just the homelab + the wg subnet.
+# See the /32 design note above. Widen to 192.0.2.0/24 only if you ever
+# need other LAN devices remotely (and accept the collision risk back).
+wireguard_client_allowed_ips: "{{ wireguard_host_ip }}/32, {{ wireguard_subnet }}"
+
+# Keeps NAT mappings alive from mobile/hotel networks (client-side setting).
+wireguard_client_keepalive: 25
+
+# Peers. Public keys are non-secret and committed here; private keys live in
+# the vault and are used ONLY to render ready-to-import client configs on the
+# host (config/clients/<name>.conf — see README for retrieval + QR).
+# To add a peer: generate a keypair, add a vault entry + a block here with the
+# next free IP, redeploy. To revoke one: delete its block, redeploy.
+wireguard_peers: []

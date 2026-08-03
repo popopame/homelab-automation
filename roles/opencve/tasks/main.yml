@@ -1,0 +1,204 @@
+---
+# tasks file for opencve
+#
+# Flow: clone the upstream repo (build context + bind-mounted config) -> render the
+# config the compose expects -> build & bring the stack up (declarative) -> run the
+# idempotent post-deploy Django/Airflow setup. The ONE-TIME data bootstrap (clone the
+# KB repos, import CVEs, create the superuser, unpause the DAGs) is a documented
+# manual runbook (README) using upstream's own install.sh subcommands — it is heavy
+# (10-30 min import) and partly interactive, so it is deliberately NOT automated here.
+
+# Fail fast rather than baking empty secrets into the stack (which would break or
+# weaken it — e.g. an empty Fernet key, or the insecure example SECRET_KEY).
+- name: Assert required opencve secrets are set
+  ansible.builtin.assert:
+    that:
+      - opencve_postgres_password | length > 0
+      - opencve_secret_key | length > 0
+      - opencve_fernet_key | length > 0
+      - opencve_airflow_admin_password | length > 0
+    fail_msg: >-
+      Missing required role inputs:
+      opencve_postgres_password (openssl rand -base64 32),
+      opencve_secret_key (openssl rand -base64 48),
+      opencve_fernet_key (python -c "from cryptography.fernet import Fernet;
+      print(Fernet.generate_key().decode())"),
+      opencve_airflow_admin_password (openssl rand -base64 32).
+    quiet: true
+
+- name: Create opencve base directory in {{ opencve_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ opencve_docker_compose_dir }}"
+    state: directory
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: "{{ opencve_file_mode }}"
+
+# Clone the upstream repo at the pinned ref. It is BOTH the docker build context and
+# the source of the files the compose bind-mounts. Pinned to a tag -> stable SHA -> a
+# no-op reapply is changed=0. The config files we render below are gitignored upstream
+# (only their *.example are tracked), so `force: true` never clobbers them.
+- name: Clone OpenCVE source at {{ opencve_version }}
+  ansible.builtin.git:
+    repo: "{{ opencve_repository }}"
+    dest: "{{ opencve_src_dir }}"
+    version: "{{ opencve_version }}"
+    force: true
+
+# Seed the Airflow config once from the example (start dates are fixed in the example,
+# so no per-run edit is needed -> idempotent). force:false leaves hand-tuned SMTP/LLM
+# settings in place. Change notifies a scoped Airflow restart.
+- name: Seed Airflow config from example
+  ansible.builtin.copy:
+    src: "{{ opencve_src_dir }}/scheduler/airflow.cfg.example"
+    dest: "{{ opencve_src_dir }}/scheduler/airflow.cfg"
+    remote_src: true
+    force: false
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0644'
+  notify: Restart opencve airflow
+
+# --- Rendered config -----------------------------------------------------------
+# docker/.env is the compose env file: a change is reconciled by the deploy task
+# itself (compose re-reads it), so it gets NO handler.
+- name: Render docker-compose env file
+  ansible.builtin.template:
+    src: docker.env.j2
+    dest: "{{ opencve_compose_project_dir }}/.env"
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0640'
+
+# The next three are bind-mounted read-only into containers, so compose can't see
+# their content change -> each notifies a scoped restart of the service that reads it.
+- name: Render Django webserver env file
+  ansible.builtin.template:
+    src: web.env.j2
+    dest: "{{ opencve_src_dir }}/web/opencve/conf/.env"
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0640'
+  notify: Restart opencve webserver
+
+- name: Render Django settings override
+  ansible.builtin.template:
+    src: settings.py.j2
+    dest: "{{ opencve_src_dir }}/web/opencve/conf/settings.py"
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0644'
+  notify: Restart opencve webserver
+
+- name: Render nginx site template
+  ansible.builtin.template:
+    src: opencve.conf.template.j2
+    dest: "{{ opencve_compose_project_dir }}/conf/opencve.conf.template"
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0644'
+  notify: Restart opencve nginx
+
+- name: Render nginx default (empty) template
+  ansible.builtin.template:
+    src: default.conf.template.j2
+    dest: "{{ opencve_compose_project_dir }}/conf/default.conf.template"
+    owner: "{{ opencve_file_owner }}"
+    group: "{{ opencve_file_group }}"
+    mode: '0644'
+  notify: Restart opencve nginx
+
+# --- Lifecycle -----------------------------------------------------------------
+# Declarative: builds the web/scheduler images (build policy) if missing, pulls the
+# rest, and reconciles the stack. `wait: true` blocks until DB/Redis are healthy.
+- name: Deploy opencve stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ opencve_compose_project_dir }}"
+    state: present
+    build: "{{ opencve_build }}"
+    pull: missing
+    remove_orphans: true
+    wait: true
+
+# --- Post-deploy setup (idempotent) --------------------------------------------
+# These exec into the running stack. migrate + collectstatic must run after any image
+# rebuild; the Airflow connections are what the OpenCVE DAGs read to reach PG/Redis.
+- name: Apply Django database migrations
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    cmd: docker compose exec -T webserver python manage.py migrate --no-input
+  register: opencve_migrate
+  until: opencve_migrate.rc == 0
+  retries: 5
+  delay: 6
+  changed_when: "'Applying' in opencve_migrate.stdout"
+  when: opencve_run_migrations
+
+- name: Collect Django static files
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    cmd: docker compose exec -T webserver python manage.py collectstatic --no-input
+  register: opencve_collectstatic
+  changed_when: "'0 static files copied' not in opencve_collectstatic.stdout"
+  when: opencve_run_migrations
+
+- name: Check Airflow opencve_postgres connection
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    cmd: docker compose exec -T airflow-scheduler airflow connections get opencve_postgres
+  register: opencve_conn_pg
+  changed_when: false
+  failed_when: false
+  when: opencve_run_migrations
+
+- name: Add Airflow opencve_postgres connection
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - airflow-scheduler
+      - airflow
+      - connections
+      - add
+      - opencve_postgres
+      - --conn-uri
+      - "postgres://{{ opencve_postgres_user }}:{{ opencve_postgres_password }}@postgres:5432/opencve"
+  changed_when: true
+  no_log: true
+  when:
+    - opencve_run_migrations
+    - opencve_conn_pg.rc != 0
+
+- name: Check Airflow opencve_redis connection
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    cmd: docker compose exec -T airflow-scheduler airflow connections get opencve_redis
+  register: opencve_conn_redis
+  changed_when: false
+  failed_when: false
+  when: opencve_run_migrations
+
+- name: Add Airflow opencve_redis connection
+  ansible.builtin.command:
+    chdir: "{{ opencve_compose_project_dir }}"
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - airflow-scheduler
+      - airflow
+      - connections
+      - add
+      - opencve_redis
+      - --conn-uri
+      - redis://redis:6379
+      - --conn-extra
+      - '{"db": 3}'
+  changed_when: true
+  when:
+    - opencve_run_migrations
+    - opencve_conn_redis.rc != 0

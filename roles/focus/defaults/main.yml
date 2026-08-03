@@ -1,0 +1,86 @@
+---
+# defaults file for focus
+#
+# Focus — a tiny self-hosted website blocker. Serves one page (curate distraction
+# domains, pick a duration, Start) and, for the length of a session, blocks those
+# domains via the Pi-hole v6 FTL REST API — scoped to YOUR device(s) only, through
+# a dedicated Pi-hole group, so the rest of the LAN is untouched. The timer is
+# server-side and persisted (closing the tab or restarting the container can't end
+# it early). See roles/focus/README.md and CLAUDE.md ("Focus").
+#
+# The app is a single stdlib-only Python file (roles/focus/files/app.py) run on a
+# plain python:3.12-slim image — no pip deps, no local build (unlike the Miniflux
+# MCP bridge). Config is passed entirely via env (focus.env), like the other stacks.
+
+focus_docker_compose_dir: /srv/focus
+
+# Host LAN IP the published port binds to (LAN + WireGuard only — never 0.0.0.0),
+# same hardening posture as roles/grocy / roles/miniflux / roles/hermes. Traefik
+# dials this IP:port to route the web UI.
+focus_host_ip: "{{ homelab_host_ip }}"
+
+# File ownership and permissions (mirror the other service roles). focus.env carries
+# the Pi-hole password, so keep the restrictive mode.
+focus_file_owner: root
+focus_file_group: admin
+focus_file_mode: '0771'
+
+# --- Container ----------------------------------------------------------------
+# Plain upstream Python image; the app is bind-mounted in and run directly. Pin the
+# tag for reproducibility.
+focus_image: python
+# renovate: datasource=docker depName=python
+focus_image_version: "3.14-slim"
+focus_container_name: focus
+focus_restart_policy: unless-stopped
+
+# Web UI host port, bound to the LAN IP. 8088 is free on this host (8080 pihole,
+# 8086/8087 miniflux, 8090 beszel, 8123 HA, 8642/9119 hermes, 8765/8766 mcp).
+focus_port: 8088
+
+# --- Pi-hole backend ----------------------------------------------------------
+# The app talks to Pi-hole's FTL REST API over the host LAN IP + web UI port (cross-
+# stack, like Securo->LiteLLM / Traefik->services — separate compose projects, so a
+# container name won't resolve). Pi-hole's web/API password comes from the SAME vault
+# var the Pi-hole role uses; it stays server-side in this container (never exposed to
+# the browser), the same posture as the Grocy API key in the mcp-grocy sidecar.
+# Port 8080 = Pi-hole's web UI (pinned off :80 by roles/install_pihole_docker_compose
+# so it doesn't collide with Traefik; keep the two in sync if you ever change it).
+focus_pihole_base_url: "http://{{ focus_host_ip }}:8080"
+focus_pihole_password: ""
+
+# Name of the dedicated Pi-hole group the blocks live in. The role does not need to
+# pre-create it — the app creates it (and the client memberships) via the API on
+# first Start. Keep it distinct so it never collides with a hand-made group.
+focus_group_name: focus
+
+# YOUR device(s) the block applies to — Pi-hole client identifiers (IP or MAC),
+# whichever Pi-hole already knows the device as (Settings -> Clients in the UI shows
+# both). The app makes these members of the focus group; deny entries are assigned to
+# that group only, so ONLY these devices are blocked. LEFT EMPTY BY DESIGN: with no
+# client, the deny entries apply to nobody (safe no-op) — so set this to your machine
+# before you rely on it. Example: ['192.0.2.50'] or ['aa:bb:cc:dd:ee:ff'].
+focus_clients: []
+
+# Duration cap (minutes). The UI offers 15/25/45/60/90; a request above this is
+# clamped server-side.
+focus_max_minutes: 240
+
+# Whether an active session can be ended early from the UI. Flip to false for a
+# hardcore mode where Start is a commitment for the full duration.
+focus_allow_early_stop: true
+
+# Domains the curated list is seeded with on first boot (before you edit it in the
+# UI). Persisted in the app's own state file thereafter — this only seeds an empty
+# state, it does not overwrite edits. Reasonable default distraction set.
+focus_seed_domains:
+  - youtube.com
+  - reddit.com
+  - x.com
+  - twitter.com
+  - instagram.com
+  - facebook.com
+  - tiktok.com
+  - news.ycombinator.com
+  - twitch.tv
+  - netflix.com

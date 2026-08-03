@@ -1,0 +1,139 @@
+---
+
+- name: Install pihole
+  hosts: homelab
+  tags:
+    - services
+    - pihole
+  roles:
+    - install_pihole_docker_compose
+
+- name: Install frigate
+  hosts: homelab
+  tags:
+    - services
+    - frigate
+  roles:
+    - frigate-install
+
+- name: Install home-assistant
+  hosts: homelab
+  tags:
+    - services
+    - home-assistant
+  roles:
+    - home-assistant-install
+
+- name: Install beszel monitoring
+  hosts: homelab
+  tags:
+    - services
+    - beszel
+  roles:
+    - beszel
+
+- name: Install litellm proxy
+  hosts: homelab
+  tags:
+    - services
+    - litellm
+  roles:
+    - litellm
+
+- name: Install miniflux RSS aggregator
+  hosts: homelab
+  tags:
+    - services
+    - miniflux
+  roles:
+    - miniflux
+
+- name: Install grocy household ERP
+  hosts: homelab
+  tags:
+    - services
+    - grocy
+  roles:
+    - grocy
+
+- name: Install homebox home inventory
+  hosts: homelab
+  tags:
+    - services
+    - homebox
+  roles:
+    - homebox
+
+- name: Install securo finance manager
+  hosts: homelab
+  tags:
+    - services
+    - securo
+  roles:
+    - securo
+
+- name: Install focus website blocker
+  hosts: homelab
+  tags:
+    - services
+    - focus
+  roles:
+    - focus
+
+- name: Install traefik reverse proxy
+  hosts: homelab
+  tags:
+    - services
+    - traefik
+  roles:
+    - traefik
+
+- name: Install hermes agent
+  hosts: homelab
+  tags:
+    - services
+    - hermes
+  roles:
+    - hermes
+
+- name: Install wireguard vpn
+  hosts: homelab
+  tags:
+    - services
+    - wireguard
+  roles:
+    - wireguard
+
+- name: Install opencve cve alerting
+  hosts: homelab
+  tags:
+    - services
+    - opencve
+  roles:
+    - opencve
+
+- name: Install navidrome music streaming
+  hosts: homelab
+  tags:
+    - services
+    - navidrome
+  roles:
+    - navidrome
+
+- name: Install opencloud file sync and share
+  hosts: homelab
+  tags:
+    - services
+    - opencloud
+  roles:
+    - opencloud
+
+# Last on purpose: it snapshots the databases the plays above create, so on a
+# from-scratch build every stack exists before the first backup can run.
+- name: Install nightly off-site backup
+  hosts: homelab
+  tags:
+    - services
+    - backup
+  roles:
+    - backup

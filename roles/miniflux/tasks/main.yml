@@ -1,0 +1,68 @@
+---
+# tasks file for miniflux
+
+- name: Create miniflux directory in {{ miniflux_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ miniflux_docker_compose_dir }}"
+    state: directory
+    owner: "{{ miniflux_file_owner }}"
+    group: "{{ miniflux_file_group }}"
+    mode: "{{ miniflux_file_mode }}"
+
+- name: Create miniflux MCP build directory
+  ansible.builtin.file:
+    path: "{{ miniflux_docker_compose_dir }}/mcp"
+    state: directory
+    owner: "{{ miniflux_file_owner }}"
+    group: "{{ miniflux_file_group }}"
+    mode: "{{ miniflux_file_mode }}"
+
+# The MCP bridge is a locally BUILT image (supergateway wrapping the stdio-only
+# Miniflux MCP server). Render its Dockerfile next to the build context.
+- name: Render miniflux MCP bridge Dockerfile
+  ansible.builtin.template:
+    src: mcp.Dockerfile.j2
+    dest: "{{ miniflux_docker_compose_dir }}/mcp/Dockerfile"
+    owner: "{{ miniflux_file_owner }}"
+    group: "{{ miniflux_file_group }}"
+    mode: "{{ miniflux_file_mode }}"
+
+# Build the bridge tag. force_source: false keeps this idempotent — it builds only
+# when the tag is ABSENT, so a no-op apply reports changed=0. Bump
+# miniflux_mcp_image_version (a new tag) to force a rebuild after editing the
+# Dockerfile or the pinned upstream digests.
+- name: Build miniflux MCP bridge image
+  community.docker.docker_image:
+    name: "{{ miniflux_mcp_image }}:{{ miniflux_mcp_image_version }}"
+    source: build
+    build:
+      path: "{{ miniflux_docker_compose_dir }}/mcp"
+      pull: true
+    force_source: false
+    state: present
+
+# Pre-create the DB data dir owned by the postgres uid (0700, as postgres requires).
+# Same trap as roles/litellm / mosquitto: if we left it root-owned the container
+# would chown it and Ansible would "correct" it back every run — a flap. Owning it
+# up front avoids that. Unconditional: Miniflux always needs its DB.
+- name: Create miniflux postgres data directory (owned by the postgres uid)
+  ansible.builtin.file:
+    path: "{{ miniflux_docker_compose_dir }}/postgres-data"
+    state: directory
+    owner: "{{ miniflux_db_uid }}"
+    group: "{{ miniflux_db_uid }}"
+    mode: '0700'
+
+- name: Create miniflux docker-compose file
+  ansible.builtin.template:
+    src: miniflux-docker-compose.j2
+    dest: "{{ miniflux_docker_compose_dir }}/compose.yaml"
+    owner: "{{ miniflux_file_owner }}"
+    group: "{{ miniflux_file_group }}"
+    mode: "{{ miniflux_file_mode }}"
+
+- name: Deploy miniflux stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ miniflux_docker_compose_dir }}"
+    state: present
+    pull: missing

@@ -1,0 +1,68 @@
+# Managed by Ansible (roles/traefik) — DYNAMIC config. The file provider watches
+# this file (traefik.yml: providers.file.watch=true), so changes are hot-reloaded
+# and do NOT require a Traefik restart. Generated from `traefik_routes`.
+http:
+  routers:
+{% for r in traefik_routes %}
+    {{ r.name }}:
+{% if r.host.startswith('*.') %}
+      rule: "HostRegexp(`{{ r.host | replace('*.', '{subdomain:[a-z0-9-]+}.') }}`)"
+{% else %}
+      rule: "Host(`{{ r.host }}`)"
+{% endif %}
+      entryPoints:
+{% if r.tls | default(false) %}
+        - websecure
+{% else %}
+        - web
+{% endif %}
+{% if r.redirect_root is defined %}
+      middlewares:
+        - {{ r.name }}-root-redirect
+{% endif %}
+      service: {{ r.name }}
+{% if r.tls | default(false) %}
+      tls:
+        certResolver: {{ traefik_acme_resolver }}
+{% endif %}
+{% endfor %}
+{% if traefik_dashboard_enabled %}
+    dashboard:
+      rule: "Host(`{{ traefik_dashboard_host }}`)"
+      entryPoints:
+        - web
+      service: api@internal
+{% endif %}
+{% set redirect_routes = traefik_routes | selectattr('redirect_root', 'defined') | list %}
+{% if redirect_routes %}
+
+  middlewares:
+{% for r in redirect_routes %}
+    # Bounce the bare host (only "/" or empty path) to {{ r.redirect_root }}; other
+    # paths pass through untouched, so no redirect loop on {{ r.redirect_root }} itself.
+    {{ r.name }}-root-redirect:
+      redirectRegex:
+        regex: "^https?://[^/]+/?$"
+        replacement: "http://{{ r.host }}{{ r.redirect_root }}"
+        permanent: false
+{% endfor %}
+{% endif %}
+
+  services:
+{% for r in traefik_routes %}
+    {{ r.name }}:
+      loadBalancer:
+        servers:
+          - url: "{{ r.scheme | default('http') }}://{{ traefik_host_ip }}:{{ r.port }}"
+{% if r.scheme | default('http') == 'https' %}
+        serversTransport: insecure@file
+{% endif %}
+{% endfor %}
+{% set https_routes = traefik_routes | selectattr('scheme', 'defined') | selectattr('scheme', 'equalto', 'https') | list %}
+{% if https_routes %}
+
+  # Backends with self-signed TLS (e.g. Frigate's :8971) — skip cert verification.
+  serversTransports:
+    insecure:
+      insecureSkipVerify: true
+{% endif %}

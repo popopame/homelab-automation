@@ -1,0 +1,29 @@
+# Beszel monitoring. The hub connects to the agent over SSH, authenticating with the
+# hub's own key. The hub always runs; the agent is added once its KEY — the hub's
+# public key — has been derived from the hub data dir (see tasks/main.yml). On a
+# brand-new host that means a second deploy after the hub's first boot.
+# Register the system once in the hub UI (Add System; Host/IP = this host's IP,
+# Port = {{ beszel_agent_port }}); that record persists in the beszel_data volume.
+# Docs: https://beszel.dev
+services:
+  beszel:
+    image: {{ beszel_hub_image }}:{{ beszel_hub_image_version }}
+    container_name: {{ beszel_hub_container_name }}
+    restart: {{ beszel_restart_policy }}
+    ports:
+      - "{{ beszel_hub_port }}:8090"
+    volumes:
+      - {{ beszel_docker_compose_dir }}/beszel_data:/beszel_data
+{% if beszel_agent_key | length > 0 %}
+
+  beszel-agent:
+    image: {{ beszel_agent_image }}:{{ beszel_agent_image_version }}
+    container_name: {{ beszel_agent_container_name }}
+    restart: {{ beszel_restart_policy }}
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      KEY: "{{ beszel_agent_key }}"
+      LISTEN: "{{ beszel_agent_port }}"
+{% endif %}

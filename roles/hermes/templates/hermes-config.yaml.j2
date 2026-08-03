@@ -1,0 +1,168 @@
+# Managed by Ansible (roles/hermes). This is the SEED (/srv/hermes/config.seed.yaml):
+# Hermes rewrites the live data/config.yaml at startup (merging in its full default
+# schema), so Ansible renders here and copies over the live file only when this
+# content changes — see tasks/main.yml. NO secrets here — the LiteLLM API key,
+# dashboard password and API server key are injected as container env vars (see
+# templates/hermes-docker-compose.j2). Full schema:
+# https://hermes-agent.nousresearch.com/docs/user-guide/configuration
+
+# A NAMED custom provider (not a bare `provider: custom` + base_url): recent
+# Hermes versions no longer fall back to OPENAI_API_KEY for bare custom
+# base_urls (that fallback leaked OpenAI keys to arbitrary endpoints — upstream
+# #28660), and the bare block ignores `key_env` (#43586). The named-provider
+# path resolves `key_env` properly, so the key stays a container env var (see
+# hermes-docker-compose.j2) and never lands in this file.
+model:
+  provider: litellm
+  default: "{{ hermes_model }}"
+
+custom_providers:
+  - name: litellm
+    base_url: "{{ hermes_openai_compat_base_url }}"
+    key_env: LITELLM_API_KEY
+
+terminal:
+  # Commands run inside THIS container (not the Docker host, not a sibling
+  # container) — no docker.sock is mounted, so that's the full blast radius.
+  # Switch to backend: docker (with docker.sock mounted) only if you deliberately
+  # want per-session disposable exec containers instead.
+  backend: local
+  # NOTE: don't bother with terminal.env_passthrough for the EMAIL_* vars —
+  # they're in Hermes's hard _HERMES_PROVIDER_ENV_BLOCKLIST (platform
+  # credentials; GHSA-rhgp-j443-p4rf) and the passthrough refuses them even
+  # from operator config. Terminal-side mail auth uses a managed password
+  # FILE instead (himalaya auth.cmd, see himalaya-config.toml.j2) — a
+  # deliberate operator decision: the mailbox is the agent's own bounded
+  # credential, unlike the LLM/platform keys the scrubbing protects.
+{% if (hermes_securo_mcp_token | length > 0) or hermes_miniflux_mcp_enabled or (hermes_grocy_mcp_enabled | bool) %}
+
+# Remote HTTP MCP servers. ${VAR} placeholders in values are NOT rendered by
+# Ansible — Hermes resolves them from the container env at connect time
+# (tools/mcp_tool.py _interpolate_env_vars), so this file stays secret-free per
+# the header rule; the env vars are injected by the compose template from the
+# vault. Each server's `tools.include` bounds which tools the agent sees.
+mcp_servers:
+{% if hermes_securo_mcp_token | length > 0 %}
+  # Securo finance MCP (roles/securo). `tools.include` bounds the agent to reads +
+  # the three categorization writes — notably NOT propose_create_transaction /
+  # budgets / goals. The propose_* tools only execute with apply:true AND an
+  # external (ext) token; otherwise they return a preview.
+  securo:
+    url: "{{ hermes_securo_mcp_url }}"
+    headers:
+      Authorization: "Bearer ${SECURO_MCP_TOKEN}"
+    tools:
+      include:
+        - list_transactions
+        - list_categories
+        - list_payees
+        - list_accounts
+        - list_assets
+        - list_budgets
+        - list_goals
+        - search_all
+        - get_account_summary
+        - get_net_worth
+        - get_income_expenses
+        - get_cash_flow
+        - get_budget_vs_actual
+        - get_dashboard_snapshot
+        - propose_categorize
+        - propose_create_payee_rule
+        - propose_create_category
+{% endif %}
+{% if hermes_miniflux_mcp_enabled %}
+  # Miniflux RSS MCP (roles/miniflux bridge). No auth header — the endpoint is
+  # LAN-unauthenticated (the Miniflux admin creds stay server-side in the bridge).
+  # `tools.include` = READ + mark-as-read curation only: agent can browse and
+  # summarize the newsfeed and clear the unread queue, but NOT add/remove feeds or
+  # categories, touch users / API keys, or flush history (those tools exist on the
+  # server — 43 total — but are deliberately withheld here).
+  miniflux:
+    url: "{{ hermes_miniflux_mcp_url }}"
+    tools:
+      include:
+        - get_me
+        - get_version
+        - get_categories
+        - get_category_feeds
+        - get_category_entries
+        - get_category_entry
+        - get_feeds
+        - get_feed
+        - get_feed_entries
+        - get_feed_entry
+        - get_feed_icon
+        - get_icon
+        - get_entries
+        - get_entry
+        - get_enclosure
+        - fetch_counters
+        - fetch_original_content
+        - discover
+        - export
+        - update_entry_status
+        - mark_feed_as_read
+        - mark_category_as_read
+        - mark_all_as_read
+    resources: false
+    prompts: false
+{% endif %}
+{% if hermes_grocy_mcp_enabled | bool %}
+  # Grocy household-ERP MCP (roles/grocy sidecar). No auth header — the endpoint is
+  # LAN-unauthenticated (the Grocy API key stays server-side in the sidecar).
+  # `tools.include` = READ + shopping-list curation only: agent can read stock,
+  # products, price history, recipes, the meal plan and chores/tasks/batteries, and
+  # add/remove/update shopping-list items — but NOT consume/purchase/adjust/transfer
+  # stock, cook or complete recipes, execute chores, charge batteries, manage users,
+  # or hit the generic dev-API passthrough (system_dev_*). Those tools exist on the
+  # server but are deliberately withheld here (Codex's .mcp.json gets them all).
+  grocy:
+    url: "{{ hermes_grocy_mcp_url }}"
+    tools:
+      include:
+        - inventory_stock_get_all
+        - inventory_stock_get_volatile
+        - inventory_stock_get_by_location
+        - inventory_stock_get_by_product
+        - inventory_products_get
+        - inventory_products_get_groups
+        - inventory_products_get_price_history
+        - inventory_products_lookup
+        - recipes_management_get
+        - recipes_management_get_by_id
+        - recipes_fulfillment_get
+        - recipes_fulfillment_get_all
+        - recipes_mealplan_get
+        - recipes_mealplan_get_sections
+        - shopping_lists_get
+        - shopping_list_get
+        - shopping_locations_get
+        - shopping_list_add_item
+        - shopping_list_remove_item
+        - shopping_list_update_item
+        - recipes_shopping_add_all_products
+        - recipes_shopping_add_missing_products
+        - household_chores_get
+        - household_tasks_get
+        - household_batteries_get
+        - household_equipment_get
+        - system_locations_get
+        - system_units_get
+    resources: false
+    prompts: false
+{% endif %}
+{% endif %}
+{% if hermes_discord_enabled %}
+
+# Discord behavior. free_response_channels MUST live here, not (only) in the
+# DISCORD_* env vars: Hermes's schema-merge writes an empty-string default
+# (free_response_channels: '') into the live config, and config values MASK
+# the env var — the adapter only falls back to os.getenv when the config key
+# is absent (None). Symptom of getting this wrong: the bot connects fine but
+# silently ignores every un-mentioned message. The user/channel allowlists
+# stay env-side (compose) — those code paths read the env directly.
+discord:
+  require_mention: true
+  free_response_channels: {{ hermes_discord_free_response_channels | to_json }}
+{% endif %}

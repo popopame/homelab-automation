@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: operator
+  description: Deploy Grocy (groceries & household ERP) and its MCP sidecar with docker compose
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - grocy
+    - inventory
+    - mcp
+    - docker
+
+dependencies: []

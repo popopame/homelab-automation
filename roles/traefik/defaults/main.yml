@@ -1,0 +1,137 @@
+---
+# defaults file for traefik
+#
+# Traefik v3 reverse proxy. Fronts the homelab web UIs on host :80 and routes by
+# Host header to each backend. It runs in its OWN compose project (bridge net) and
+# reaches the other stacks over the host's LAN IP + their published / host-net
+# ports — exactly the cross-stack pattern Securo uses to reach LiteLLM. Routing is
+# done with Traefik's FILE provider (rendered from `traefik_routes` below); the
+# Docker socket is deliberately NOT mounted.
+
+traefik_docker_compose_dir: /srv/traefik
+
+# File ownership and permissions (mirror the other service roles).
+traefik_file_owner: root
+traefik_file_group: admin
+traefik_file_mode: '0771'
+
+# Image. Pin the version for reproducible deploys.
+traefik_image: traefik
+# renovate: datasource=docker depName=traefik
+traefik_image_version: v3.7
+traefik_container_name: traefik
+traefik_restart_policy: unless-stopped
+
+# Host LAN IP the proxy dials to reach the other compose stacks. Must be the real
+# IP — a container name won't resolve across separate compose projects.
+traefik_host_ip: "{{ homelab_host_ip }}"
+
+# HTTP entrypoint, published host:container (kept equal). The bare `.home` hostnames
+# stay here (plain HTTP) — they can't get public certs.
+traefik_http_port: 80
+
+# HTTPS (opt-in per route via `tls: true`). Adds a `websecure` :443 entrypoint and a
+# Let's Encrypt resolver that proves ownership over the Gandi LiveDNS API (DNS-01) —
+# so a LAN-only host with NO public reachability still gets a real, trusted cert.
+# Routes flagged `tls: true` use it. A wildcard *.{{ public_domain }} cert covers all
+# services on the public domain. Set traefik_acme_enabled=false for pure HTTP-only.
+traefik_acme_enabled: false
+traefik_https_port: 443
+traefik_acme_email: admin@example.com
+traefik_acme_resolver: letsencrypt
+traefik_acme_dns_provider: gandiv5           # Gandi LiveDNS (v5).
+# Wildcard certificate domain. Covers all services on {{ public_domain }}.
+traefik_acme_wildcard_domain: "*.{{ public_domain }}"
+# lego resolves the DNS-01 challenge (zone/SOA lookup + propagation check) against THESE
+# recursive resolvers, not the container's default (which is Pi-hole on this host).
+# Must be PUBLIC: Pi-hole holds local {{ public_domain }} records and SERVFAILs the
+# zone lookup ("could not find zone"). Empty list = use system resolver.
+traefik_acme_dns_resolvers:
+  - "1.1.1.1:53"
+  - "8.8.8.8:53"
+# Gandi Personal Access Token (LiveDNS "manage DNS" scope) — from the encrypted vault.
+traefik_gandi_pat: ""
+
+# Traefik dashboard at http://traefik.<homelab_domain>/ (api@internal). false drops it.
+traefik_dashboard_enabled: true
+traefik_dashboard_host: "traefik.{{ homelab_domain }}"
+
+# Routes. Each entry renders one HTTP router (Host(`host`)) -> one service that
+# load-balances to {{ scheme }}://{{ traefik_host_ip }}:{{ port }}. `host` is the
+# FQDN clients hit; it MUST match a Pi-hole local DNS record. Routes come in pairs:
+# one for .{{ homelab_domain }} (plain HTTP) and one for .{{ public_domain }} (HTTPS).
+# `scheme` is optional (default http); use `https` for TLS backends — a shared
+# insecureSkipVerify transport is wired up for them (homelab self-signed certs).
+traefik_routes:
+  # Pi-hole: http://pihole.home/ and https://pihole.example.com/ (redirects bare / to /admin/)
+  - { name: pihole-http,  host: "pihole.{{ homelab_domain }}",  port: 8080, redirect_root: /admin/ }
+  - { name: pihole-https, host: "pihole.{{ public_domain }}", port: 8080, tls: true, redirect_root: /admin/ }
+
+  # Beszel: http://beszel.home/ and https://beszel.example.com/
+  - { name: beszel-http,  host: "beszel.{{ homelab_domain }}",  port: 8090 }
+  - { name: beszel-https, host: "beszel.{{ public_domain }}", port: 8090, tls: true }
+
+  # Frigate: http://frigate.home/ (self-signed TLS backend) and https://frigate.example.com/
+  - { name: frigate-http,  host: "frigate.{{ homelab_domain }}", port: 8971, scheme: https }
+  - { name: frigate-https, host: "frigate.{{ public_domain }}", port: 8971, scheme: https, tls: true }
+
+  # Securo: http://securo.home/ and https://securo.example.com/ (Enable Banking requires HTTPS)
+  - { name: securo-http,  host: "securo.{{ homelab_domain }}", port: 3000 }
+  - { name: securo-https, host: "{{ securo_public_host }}", port: 3000, tls: true }
+
+  # LiteLLM: http://litellm.home/ and https://litellm.example.com/
+  - { name: litellm-http,  host: "litellm.{{ homelab_domain }}", port: 4000 }
+  - { name: litellm-https, host: "litellm.{{ public_domain }}", port: 4000, tls: true }
+
+  # Miniflux (RSS reader web UI): http://miniflux.home/ and https://miniflux.example.com/
+  # (The MCP bridge on :8087 has NO route — agent/Codex hit it at the raw
+  # host:port, same as the Securo MCP.)
+  - { name: miniflux-http,  host: "miniflux.{{ homelab_domain }}", port: 8086 }
+  - { name: miniflux-https, host: "miniflux.{{ public_domain }}", port: 8086, tls: true }
+
+  # Grocy (groceries & household ERP web UI): http://grocy.home/ and https://grocy.example.com/
+  # (The mcp-grocy sidecar on :8766 has NO route — agent/Codex hit it at the raw
+  # host:port, same as the Miniflux/Securo MCP endpoints.)
+  - { name: grocy-http,  host: "grocy.{{ homelab_domain }}", port: 9283 }
+  - { name: grocy-https, host: "grocy.{{ public_domain }}", port: 9283, tls: true }
+
+  # Homebox (home inventory web UI): http://homebox.home/ and https://homebox.example.com/
+  - { name: homebox-http,  host: "homebox.{{ homelab_domain }}", port: 7745 }
+  - { name: homebox-https, host: "homebox.{{ public_domain }}", port: 7745, tls: true }
+
+  # Focus (Pi-hole-backed website blocker): http://focus.home/ and https://focus.example.com/
+  - { name: focus-http,  host: "focus.{{ homelab_domain }}", port: 8088 }
+  - { name: focus-https, host: "focus.{{ public_domain }}", port: 8088, tls: true }
+
+  # Hermes: http://hermes.home/ and https://hermes.example.com/
+  - { name: hermes-http,  host: "hermes.{{ homelab_domain }}", port: 9119 }
+  - { name: hermes-https, host: "hermes.{{ public_domain }}", port: 9119, tls: true }
+
+  # OpenCVE (CVE alerting web UI): http://opencve.home/ and https://opencve.example.com/
+  # HTTPS is load-bearing here — Django's CSRF Origin check rejects the login POST
+  # unless the request arrives as HTTPS (roles/opencve wires SECURE_PROXY_SSL_HEADER +
+  # CSRF_TRUSTED_ORIGINS + X-Forwarded-Proto to match). The Airflow UI on :8082 has NO
+  # route (raw host:port, LAN-only, like the MCP endpoints).
+  - { name: opencve-http,  host: "opencve.{{ homelab_domain }}", port: 8888 }
+  - { name: opencve-https, host: "opencve.{{ public_domain }}", port: 8888, tls: true }
+
+  # Navidrome (music streaming web UI / Subsonic API): http://navidrome.home/ and https://navidrome.example.com/
+  - { name: navidrome-http,  host: "navidrome.{{ homelab_domain }}", port: 4533 }
+  - { name: navidrome-https, host: "navidrome.{{ public_domain }}", port: 4533, tls: true }
+
+  # OpenCloud (file sync & share): http://opencloud.home/ and https://opencloud.example.com/
+  # HTTPS is the load-bearing URL — OpenCloud is single-URL (OC_URL) and desktop /
+  # WebDAV clients refuse plain HTTP. Traefik terminates TLS and proxies plain HTTP to
+  # :9200 (the role sets PROXY_TLS=false to match).
+  - { name: opencloud-http,  host: "opencloud.{{ homelab_domain }}", port: 9200 }
+  - { name: opencloud-https, host: "opencloud.{{ public_domain }}", port: 9200, tls: true }
+
+  # Home Assistant: http://homeassistant.home/ and https://homeassistant.example.com/
+  # Host-net container on :8123. HA only accepts proxied requests because its
+  # configuration.yaml trusts traefik_docker_subnet (managed by
+  # roles/home-assistant-install) — without that it answers 400 Bad Request.
+  - { name: homeassistant-http,  host: "homeassistant.{{ homelab_domain }}", port: 8123 }
+  - { name: homeassistant-https, host: "homeassistant.{{ public_domain }}", port: 8123, tls: true }
+
+  # Traefik dashboard: http://traefik.home/ (no HTTPS needed for this)
+  - { name: traefik-http, host: "traefik.{{ homelab_domain }}", port: 80 }

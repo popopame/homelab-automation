@@ -1,0 +1,98 @@
+# Hermes Agent — self-hosted AI agent (dashboard + OpenAI-compatible gateway API +
+# MCP tools), pointed at this repo's LiteLLM gateway as its LLM backend. Secrets
+# (dashboard password, API server key, the LiteLLM key) are injected here as
+# container env vars so the bind-mounted config.yaml stays secret-free (same
+# split as roles/litellm). No Docker socket is mounted — the agent's `terminal`
+# tool (backend: local, in config.yaml) can only reach this container's own
+# filesystem. Docs: https://hermes-agent.nousresearch.com
+services:
+  hermes:
+    image: {{ hermes_image }}:{{ hermes_image_version }}
+    container_name: {{ hermes_container_name }}
+    restart: {{ hermes_restart_policy }}
+    command: gateway run
+    # LAN IP binding: keeps the dashboard/API off every other host interface.
+    ports:
+      - "{{ hermes_host_ip }}:{{ hermes_dashboard_port }}:9119"
+      - "{{ hermes_host_ip }}:{{ hermes_api_port }}:8642"
+{% if hermes_no_new_privileges %}
+    security_opt:
+      - no-new-privileges:true
+{% endif %}
+    # A command-executing agent gets resource fences: a runaway or fork-bombing
+    # session must not starve the rest of the host.
+    mem_limit: {{ hermes_mem_limit }}
+    cpus: "{{ hermes_cpu_limit }}"
+    pids_limit: {{ hermes_pids_limit }}
+    volumes:
+      - {{ hermes_docker_compose_dir }}/data:/opt/data
+    environment:
+      PUID: "{{ hermes_puid }}"
+      PGID: "{{ hermes_pgid }}"
+
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_PORT: "9119"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "{{ hermes_dashboard_username }}"
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: "{{ hermes_dashboard_password }}"
+
+      API_SERVER_ENABLED: "{{ hermes_api_server_enabled | lower }}"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: "{{ hermes_api_server_key }}"
+
+      # LLM backend: the named "litellm" custom provider (config.yaml,
+      # key_env: LITELLM_API_KEY) talks OpenAI-wire to LiteLLM; this is the
+      # Bearer key it authenticates with. Deliberately NOT OPENAI_API_KEY:
+      # Hermes treats that as a real OpenAI credential (and older builds leaked
+      # it to any custom base_url — upstream #28660).
+      LITELLM_API_KEY: "{{ hermes_litellm_api_key }}"
+{% if hermes_securo_mcp_token | length > 0 %}
+
+      # Securo MCP bearer (90-day bot-user JWT) — referenced from config.yaml's
+      # mcp_servers block as ${SECURO_MCP_TOKEN}; Hermes resolves it at connect
+      # time, keeping the world-readable config file secret-free.
+      SECURO_MCP_TOKEN: "{{ hermes_securo_mcp_token }}"
+{% endif %}
+{% if hermes_telegram_enabled %}
+      TELEGRAM_BOT_TOKEN: "{{ hermes_telegram_bot_token }}"
+{% endif %}
+{% if hermes_discord_enabled %}
+      DISCORD_BOT_TOKEN: "{{ hermes_discord_bot_token }}"
+      DISCORD_ALLOWED_USERS: "{{ hermes_discord_allowed_users | join(',') }}"
+{% if hermes_discord_allowed_channels | length > 0 %}
+      # Bot only responds in these channels (+ DMs) — keeps it out of #alerts.
+      DISCORD_ALLOWED_CHANNELS: "{{ hermes_discord_allowed_channels | join(',') }}"
+{% endif %}
+{% if hermes_discord_free_response_channels | length > 0 %}
+      # No @mention needed here; replies inline (auto-threading skipped).
+      DISCORD_FREE_RESPONSE_CHANNELS: "{{ hermes_discord_free_response_channels | join(',') }}"
+{% endif %}
+{% if hermes_discord_home_channel | length > 0 %}
+      DISCORD_HOME_CHANNEL: "{{ hermes_discord_home_channel }}"
+{% endif %}
+{% endif %}
+{% if hermes_email_enabled %}
+
+      # The agent's own mailbox (agent@example.com, Gandi) — native email
+      # platform: polls IMAP, replies via SMTP. Sender allowlist mirrors the
+      # Discord one; EMAIL_ALLOW_ALL_USERS deliberately left at its off default.
+      EMAIL_ADDRESS: "{{ hermes_email_address }}"
+      EMAIL_PASSWORD: "{{ hermes_email_password }}"
+      EMAIL_IMAP_HOST: "{{ hermes_email_imap_host }}"
+      EMAIL_IMAP_PORT: "{{ hermes_email_imap_port }}"
+      EMAIL_SMTP_HOST: "{{ hermes_email_smtp_host }}"
+      EMAIL_SMTP_PORT: "{{ hermes_email_smtp_port }}"
+      EMAIL_POLL_INTERVAL: "{{ hermes_email_poll_interval }}"
+      EMAIL_ALLOWED_USERS: "{{ hermes_email_allowed_users | join(',') }}"
+      EMAIL_HOME_ADDRESS: "{{ hermes_email_home_address }}"
+{% endif %}
+
+# Pin the network's bridge to a fixed name (default is a random br-<hash>) so
+# the egress firewall (hermes_egress_restricted, /usr/local/sbin/hermes-egress)
+# has a stable interface to match. Pinned even with the restriction off —
+# harmless, and toggling it on later then needs no network recreate.
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.name: {{ hermes_egress_bridge_name }}

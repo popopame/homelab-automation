@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: operator
+  description: Nightly off-site restic backup of the homelab's stateful data to Scaleway Object Storage
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - backup
+    - restic
+    - disaster-recovery
+
+dependencies: []

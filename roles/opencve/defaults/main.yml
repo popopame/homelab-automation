@@ -1,0 +1,88 @@
+---
+# defaults file for opencve
+#
+# OpenCVE (https://www.opencve.io) — self-hosted CVE alerting & vulnerability
+# knowledge base. UNLIKE every other role in this repo, OpenCVE v2/v3 ships NO
+# prebuilt images: its official docker setup (github.com/opencve/opencve/docker)
+# BUILDS the web + scheduler images from source and runs an Apache Airflow stack
+# (webserver + scheduler + celery worker) alongside a Django webserver, nginx,
+# Postgres and Redis. This role mirrors that official setup and adapts it to the
+# repo's conventions (rendered config, declarative compose lifecycle, vault secrets).
+# See README.md for the divergences and the one-time data-bootstrap runbook.
+
+opencve_docker_compose_dir: /srv/opencve
+# The upstream repo is cloned here — it is the docker BUILD CONTEXT and also holds
+# the config files the compose bind-mounts (docker/.env, web/opencve/conf/*,
+# scheduler/airflow.cfg, docker/conf/*.template). `docker/` under it is the compose
+# project dir (project_src).
+opencve_src_dir: "{{ opencve_docker_compose_dir }}/src"
+opencve_compose_project_dir: "{{ opencve_src_dir }}/docker"
+
+# File ownership / permissions (mirror the other service roles). The rendered config
+# carries secrets (DB password, secret key, Fernet key) so "other" must not read them.
+opencve_file_owner: root
+opencve_file_group: admin
+opencve_file_mode: '0771'
+
+# --- Version -------------------------------------------------------------------
+# Git ref of OpenCVE to build. Baked into the images at build time (build args
+# OPENCVE_REPOSITORY + OPENCVE_VERSION) AND written to docker/.env. The cloned tree
+# is checked out at the same ref so the Dockerfiles/compose/config match the build.
+# Must be >= 2.0.0 (the official install.sh refuses v0/v1).
+opencve_repository: https://github.com/opencve/opencve.git
+# renovate: datasource=github-releases depName=opencve/opencve
+opencve_version: v3.0.0
+
+opencve_restart_policy: on-failure
+
+# --- Published host ports ------------------------------------------------------
+# Traefik owns host :80/:443, so OpenCVE's nginx can't take :80 — publish it high
+# and let Traefik route opencve.<domain> -> here. Airflow's admin UI gets its own
+# LAN-only port (NO Traefik route; Pi-hole's UI already sits on 8080 so we move it).
+opencve_web_port: 8888          # nginx container :80  -> the OpenCVE web UI
+opencve_airflow_port: 8082      # airflow-webserver :8080 (LAN/VPN only, no route)
+
+# --- Public / proxy URLs -------------------------------------------------------
+# Browser-facing HTTPS origin (served by Traefik, Let's Encrypt wildcard). OpenCVE
+# builds absolute links (verification emails, allauth redirects) from this.
+opencve_public_host: "opencve.{{ public_domain }}"
+opencve_web_base_url: "https://{{ opencve_public_host }}"
+
+# Origins Django's CSRF middleware trusts. REQUIRED for login to work behind Traefik:
+# Django checks the browser's Origin header against these on every POST, and with
+# TLS terminated at the proxy the scheme would otherwise mismatch. Covers the HTTPS
+# route, the plain .home route, and direct host:port access.
+opencve_csrf_trusted_origins:
+  - "https://{{ opencve_public_host }}"
+  - "http://opencve.{{ homelab_domain }}"
+  - "http://{{ opencve_host_ip }}:{{ opencve_web_port }}"
+opencve_host_ip: "{{ homelab_host_ip }}"
+
+# --- Postgres (internal only; port NOT published) ------------------------------
+opencve_postgres_user: opencve
+opencve_postgres_version: "15"
+opencve_postgres_password: ""
+
+# --- Django --------------------------------------------------------------------
+# Signs sessions/tokens — REQUIRED. Generate: openssl rand -base64 48
+opencve_secret_key: ""
+
+# --- Airflow -------------------------------------------------------------------
+# Admin account for the Airflow UI (:8082). Username non-secret; password vaulted.
+opencve_airflow_admin_user: admin
+opencve_airflow_admin_password: ""
+# Fernet key encrypts Airflow connection passwords at rest — REQUIRED (the upstream
+# example ships a public one; we override with our own). Generate:
+#   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+opencve_fernet_key: ""
+
+# Gunicorn args for the Django webserver (workers, access log).
+opencve_gunicorn_cmd_args: "--workers 2 --access-logfile '-'"
+
+# --- Lifecycle knobs -----------------------------------------------------------
+# docker_compose_v2 build policy. `policy` = build the web/scheduler images only when
+# missing (idempotent no-op reapply). Set to `always` to force a rebuild on upgrade.
+opencve_build: policy
+# Run the post-deploy Django migrate + collectstatic + Airflow connection setup.
+# Idempotent; kept as a switch so a config-only reapply can skip the exec round-trips.
+opencve_run_migrations: true

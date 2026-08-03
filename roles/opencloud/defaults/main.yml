@@ -1,0 +1,90 @@
+---
+# defaults file for opencloud
+#
+# OpenCloud (https://opencloud.eu) — a self-hosted file sync & share / personal
+# cloud (the actively-maintained oCIS-derived fork). Deployed as its own docker
+# compose stack in the SINGLE-CONTAINER shape the project documents: one
+# opencloud-rolling image whose entrypoint runs `opencloud init` (once) then
+# `opencloud server`. `init` self-generates ALL the internal service secrets (JWT,
+# transfer, machine-auth, system-user, ...) into the config volume — the ONLY secret
+# we supply is the IDM admin password. Runs behind Traefik, which terminates TLS and
+# talks plain HTTP to the container (PROXY_TLS=false) — the same reverse-proxy
+# posture the other web UIs use.
+#
+# Storage lives on the OS disk's LVM: a dedicated 100 GB logical volume
+# (ubuntu-vg/opencloud) mounted at /srv/opencloud (ext4, no RAID) — see the
+# disk-layout note in CLAUDE.md. Its config + data are NOT reproducible from the
+# repo (accounts, files, and the init-generated secrets); back them up.
+
+opencloud_docker_compose_dir: /srv/opencloud
+
+# Config (/etc/opencloud — holds the init-generated opencloud.yaml with all secrets)
+# and data (/var/lib/opencloud — user files, blobs, search index, the idm LDAP DB).
+opencloud_config_dir: "{{ opencloud_docker_compose_dir }}/config"
+opencloud_data_dir: "{{ opencloud_docker_compose_dir }}/data"
+
+# Host LAN IP the published port binds to (LAN + WireGuard only — never 0.0.0.0),
+# same hardening posture as the other roles. Traefik dials this IP:port.
+opencloud_host_ip: "{{ homelab_host_ip }}"
+
+# File ownership and permissions of the compose file (mirror the other roles). The
+# compose.yaml carries the admin password, so keep the restrictive mode.
+opencloud_file_owner: root
+opencloud_file_group: admin
+opencloud_file_mode: '0771'
+
+# uid/gid the container runs as and that OWNS the config + data dirs. The role
+# pre-owns those dirs to these ids so init/the server write as their own uid (no
+# uid-flap trap; grocy/hermes pattern). `operator` is 1000:1000 — check `id operator`.
+opencloud_puid: 1000
+opencloud_pgid: 1000
+
+# --- OpenCloud app ------------------------------------------------------------
+opencloud_image: opencloudeu/opencloud-rolling
+# renovate: datasource=docker depName=opencloudeu/opencloud-rolling
+opencloud_image_version: "7.3.0"
+opencloud_container_name: opencloud
+opencloud_restart_policy: unless-stopped
+
+# Web UI / WebDAV / API host port, published host:container (the proxy listens on :9200).
+opencloud_port: 9200
+
+# Canonical external URL. OpenCloud is single-URL: clients (web, desktop, mobile,
+# WebDAV) all use this, and it MUST be the HTTPS one (desktop/WebDAV clients refuse
+# plain HTTP), so opencloud.{{ public_domain }} through Traefik is load-bearing here
+# — like Securo's public host. The .home HTTP route still reaches it but isn't the
+# advertised URL.
+opencloud_public_host: "opencloud.{{ public_domain }}"
+opencloud_url: "https://{{ opencloud_public_host }}"
+
+# IDM admin account password (user `admin`). The ONLY secret we supply; asserted set
+# in tasks (an empty one makes init auto-generate a random password you'd have to dig
+# out of the container logs). Everything else init generates into the config volume.
+opencloud_admin_password: ""
+
+# OC_INSECURE — accept the self-signed certs OpenCloud's internal services use among
+# themselves. Needed in this single-container + reverse-proxy layout.
+opencloud_insecure: true
+
+# Don't create the demo/example users on init.
+opencloud_create_demo_users: false
+
+opencloud_log_level: info
+
+# Extra services started in ADDITION to the default supervised set (comma-separated,
+# rendered into OC_ADD_RUN_SERVICES). `auth-app` is OFF by default upstream
+# (opencloud-eu/opencloud#2530) and issues App Tokens — user-scoped tokens usable as
+# WebDAV/Graph basic-auth passwords, no browser OIDC flow. Needed so the agent bot
+# user (roles/hermes) can read/write its shared spaces from a CLI. Set "" to drop it.
+opencloud_extra_run_services: auth-app
+
+# Make the container resolve its own public host to the host (Traefik) rather than a
+# public IP, so any internal self-call over OC_URL hairpins back through the proxy
+# instead of leaving the LAN (works around opencloud-compose#98). Set to "" to drop
+# the extra_hosts entry and rely on Pi-hole split-horizon DNS instead.
+opencloud_self_resolve_ip: "{{ opencloud_host_ip }}"
+
+# Container resource fences. OpenCloud bundles ~20 services in one process tree, so
+# it needs a higher pids ceiling than the small single-purpose stacks.
+opencloud_mem_limit: 4g
+opencloud_pids_limit: 4096

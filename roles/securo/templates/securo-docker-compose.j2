@@ -1,0 +1,137 @@
+# Securo — self-hosted personal finance manager (https://github.com/securo-finance/securo).
+# Rendered by the `securo` Ansible role. Multi-container app:
+#   frontend (web UI) · backend (FastAPI) · celery worker + beat · postgres (pgvector) · redis
+{% if securo_agents_enabled %}
+#   · mcp-server (built-in tools for the AI agents)
+{% endif %}
+#
+# Stateful data lives in NAMED docker volumes (pgdata, attachments, agent_*) — NOT bind
+# mounts — so Docker owns their uids and there is no ownership flap (contrast the LiteLLM
+# Postgres, which is bind-mounted and must be pre-owned). Back up the DB with:
+#   docker exec securo-db pg_dump -U {{ securo_db_user }} {{ securo_db_name }}
+#
+# Secrets (SECRET_KEY, DB password, MCP JWT, LiteLLM key) are injected from the vault.
+# The LIVE AI provider is set in the UI (Settings -> AI Agents); the AGENTS_* values
+# below only seed defaults pointing at your LiteLLM gateway.
+
+# Shared backend environment — backend, celery and mcp-server all run the same image.
+x-backend-env: &backend-env
+  DATABASE_URL: "postgresql+asyncpg://{{ securo_db_user }}:{{ securo_db_password }}@db:5432/{{ securo_db_name }}"
+  REDIS_URL: "redis://redis:6379/0"
+  SECRET_KEY: "{{ securo_secret_key }}"
+  DEBUG: "false"
+  FRONTEND_URL: "{{ securo_frontend_url }}"
+  STORAGE_LOCAL_PATH: "/app/data/attachments"
+  # Bank sync — Enable Banking (European PSD2).
+  ENABLE_BANKING_APP_ID: "{{ securo_enable_banking_app_id }}"
+  ENABLE_BANKING_API_URL: "{{ securo_enable_banking_api_url }}"
+  ENABLE_BANKING_PRIVATE_KEY_FILE: "{{ securo_enable_banking_private_key_file }}"
+  ENABLE_BANKING_OAUTH_REDIRECT_URI: "{{ securo_enable_banking_oauth_redirect_uri }}"
+  # FX / multi-currency.
+  OPENEXCHANGERATES_APP_ID: "{{ securo_openexchangerates_app_id }}"
+  FX_SYNC_MODE: "{{ securo_fx_sync_mode }}"
+  TESOURO_DIRETO_ENABLED: "{{ securo_tesouro_direto_enabled | string | lower }}"
+  # AI agents.
+  AGENTS_ENABLED: "{{ securo_agents_enabled | string | lower }}"
+{% if securo_agents_enabled %}
+  AGENTS_BUILTIN_MCP_URL: "http://mcp-server:8765/mcp"
+  AGENTS_MCP_JWT_SECRET: "{{ securo_agents_mcp_jwt_secret }}"
+  AGENTS_DEFAULT_PROVIDER: "{{ securo_agents_default_provider }}"
+  AGENTS_DEFAULT_MODEL: "{{ securo_agents_default_model }}"
+  AGENTS_OPENAI_COMPAT_BASE_URL: "{{ securo_agents_openai_compat_base_url }}"
+  AGENTS_OPENAI_COMPAT_API_KEY: "{{ securo_agents_openai_compat_api_key }}"
+  AGENTS_KNOWLEDGE_STORAGE_PATH: "/app/data/agent_knowledge"
+  AGENTS_EMBEDDING_PROVIDER: "{{ securo_agents_embedding_provider }}"
+  AGENTS_EMBEDDING_MODEL: "{{ securo_agents_embedding_model }}"
+{% endif %}
+
+# Shared base for the three backend-image services (image, env, volumes, deps).
+x-backend-base: &backend-base
+  image: {{ securo_backend_image }}:{{ securo_image_version }}
+  restart: {{ securo_restart_policy }}
+  environment:
+    <<: *backend-env
+  volumes:
+    - {{ securo_docker_compose_dir }}/secrets:/app/secrets:ro
+    - attachments:/app/data/attachments
+    - agent_knowledge:/app/data/agent_knowledge
+    - agent_embedding_models:/app/data/embedding_models
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: {{ securo_db_image }}:{{ securo_db_image_version }}
+    container_name: securo-db
+    restart: {{ securo_restart_policy }}
+    environment:
+      POSTGRES_DB: "{{ securo_db_name }}"
+      POSTGRES_USER: "{{ securo_db_user }}"
+      POSTGRES_PASSWORD: "{{ securo_db_password }}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ securo_db_user }} -d {{ securo_db_name }}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: {{ securo_redis_image }}:{{ securo_redis_image_version }}
+    container_name: securo-redis
+    restart: {{ securo_restart_policy }}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    <<: *backend-base
+    container_name: securo-backend
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "{{ securo_backend_port }}:8000"
+
+  frontend:
+    image: {{ securo_frontend_image }}:{{ securo_image_version }}
+    container_name: securo-frontend
+    restart: {{ securo_restart_policy }}
+    environment:
+      # The frontend's nginx proxies /api/ to the backend via `set $upstream ${BACKEND_URL}`.
+      # Without this the template renders empty and nginx crash-loops
+      # ("unknown backend_url variable"), so :8080 never binds. Uses the compose
+      # service name `backend`, re-resolved at request time via Docker's DNS.
+      BACKEND_URL: "{{ securo_frontend_backend_url }}"
+    ports:
+      - "{{ securo_frontend_port }}:8080"
+    depends_on:
+      - backend
+
+  celery-worker:
+    <<: *backend-base
+    container_name: securo-celery-worker
+    command: celery -A app.worker worker --loglevel=info --concurrency=2
+
+  celery-beat:
+    <<: *backend-base
+    container_name: securo-celery-beat
+    command: celery -A app.worker beat --loglevel=info
+{% if securo_agents_enabled %}
+
+  mcp-server:
+    <<: *backend-base
+    container_name: securo-mcp
+    command: uvicorn mcp_server.main:app --host 0.0.0.0 --port 8765
+    ports:
+      - "{{ securo_mcp_publish }}:8765"
+{% endif %}
+
+volumes:
+  pgdata:
+  attachments:
+  agent_knowledge:
+  agent_embedding_models:

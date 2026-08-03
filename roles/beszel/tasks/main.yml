@@ -1,0 +1,49 @@
+---
+# tasks file for beszel
+
+- name: Create beszel directory in {{ beszel_docker_compose_dir }}
+  ansible.builtin.file:
+    path: "{{ beszel_docker_compose_dir }}"
+    state: directory
+    owner: "{{ beszel_file_owner }}"
+    group: "{{ beszel_file_group }}"
+    mode: "{{ beszel_file_mode }}"
+
+# The agent must authenticate the hub using the hub's PUBLIC key. The hub generates
+# its keypair on first boot under beszel_data/, so we derive the public key from it
+# rather than pasting it by hand (keeps the setup versioned, no UI copy). On a
+# brand-new host the key doesn't exist until the hub has booted once, so the agent is
+# simply added on the next deploy.
+- name: Check whether the hub SSH key exists yet
+  ansible.builtin.stat:
+    path: "{{ beszel_docker_compose_dir }}/beszel_data/id_ed25519"
+  register: beszel_hub_key
+
+- name: Derive the hub public key for the agent
+  ansible.builtin.command: "ssh-keygen -y -f {{ beszel_docker_compose_dir }}/beszel_data/id_ed25519"
+  register: beszel_hub_pubkey
+  changed_when: false
+  when: beszel_hub_key.stat.exists
+
+- name: Use the derived hub public key as the agent key
+  ansible.builtin.set_fact:
+    beszel_agent_key: "{{ beszel_hub_pubkey.stdout }}"
+  when:
+    - beszel_hub_key.stat.exists
+    - beszel_hub_pubkey.stdout | default('') | length > 0
+
+- name: Create beszel docker-compose file
+  ansible.builtin.template:
+    src: beszel-docker-compose.j2
+    dest: "{{ beszel_docker_compose_dir }}/compose.yaml"
+    owner: "{{ beszel_file_owner }}"
+    group: "{{ beszel_file_group }}"
+    mode: "{{ beszel_file_mode }}"
+
+- name: Deploy beszel stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ beszel_docker_compose_dir }}"
+    state: present
+    pull: missing
+    # Drop the agent container until both token and hub key are available (hub-only).
+    remove_orphans: true

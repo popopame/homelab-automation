@@ -1,0 +1,28 @@
+# Managed by Ansible (roles/backup) — do not edit on the host.
+#
+# Oneshot backup job, fired by homelab-backup.timer. Same systemd-oneshot shape
+# as hermes-egress.service (the repo's only other unit).
+[Unit]
+Description=Homelab nightly off-site backup (restic -> Scaleway Object Storage)
+# The job docker-execs into the database containers, so dockerd must be up.
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+{% if backup_healthchecks_url | length > 0 %}
+# Failure detail goes to the dead-man's switch: a crashed/killed run pings /fail
+# so the check goes red immediately instead of waiting for the grace period.
+OnFailure=homelab-backup-failure.service
+{% endif %}
+
+[Service]
+Type=oneshot
+ExecStart={{ backup_script }}
+# The script sources a root-only 0600 env file for the repo password + S3 keys.
+User=root
+# Backups are IO-heavy and must never starve the services they protect.
+Nice=10
+IOSchedulingClass=idle
+# A stuck upload must not wedge the timer forever.
+TimeoutStartSec=4h
+
+[Install]
+WantedBy=multi-user.target

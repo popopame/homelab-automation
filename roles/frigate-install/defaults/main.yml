@@ -1,0 +1,24 @@
+---
+# defaults file for frigate-install
+
+frigate_docker_compose_dir: /srv/frigate
+
+# File ownership and permissions
+frigate_file_owner: root
+frigate_file_group: admin
+frigate_file_mode: '0771'
+
+# Container image. Pin a real release (e.g. 0.16.3) for reproducibility — NOT the
+# rolling `stable` tag, which has no "newer version" for Renovate to bump.
+frigate_container_image: ghcr.io/blakeblackshear/frigate
+# renovate: datasource=docker depName=ghcr.io/blakeblackshear/frigate
+frigate_container_image_version: "0.17.2"
+
+# Secrets — pulled from the encrypted vault (group_vars/all/vault.yml).
+frigate_rtsp_password: ""
+# Password embedded in the camera RTSP URLs in templates/frigate-config.j2.
+frigate_camera_password: ""
+
+# Camera configuration is intentionally empty in the reusable role. Inventory
+# supplies the complete Frigate `cameras` mapping at runtime.
+frigate_cameras: {}

@@ -1,0 +1,29 @@
+# WireGuard remote-access VPN. We provide our own wg0.conf (config/wg_confs/,
+# templated from the repo with vault keys), so the lsio image's PEERS/SERVERURL
+# auto-generation is unused on purpose — the repo stays the source of truth and
+# a rebuilt host serves the same tunnel. No web UI, nothing for Traefik.
+services:
+  wireguard:
+    image: {{ wireguard_image }}:{{ wireguard_image_version }}
+    container_name: {{ wireguard_container_name }}
+    restart: {{ wireguard_restart_policy }}
+    cap_add:
+      - NET_ADMIN
+    environment:
+      PUID: "{{ wireguard_puid }}"
+      PGID: "{{ wireguard_pgid }}"
+      TZ: "{{ wireguard_timezone }}"
+    volumes:
+      - {{ wireguard_docker_compose_dir }}/config:/config
+      # Read-only view of the host's kernel modules so the container can
+      # modprobe wireguard (in-kernel data plane; no userspace fallback).
+      - /lib/modules:/lib/modules:ro
+    # LAN IP binding; the edge-router forwarding rule targets this.
+    ports:
+      - "{{ wireguard_host_ip }}:{{ wireguard_port }}:{{ wireguard_port }}/udp"
+    sysctls:
+      # wg-quick's fwmark policy routing needs this inside the container netns.
+      - net.ipv4.conf.all.src_valid_mark=1
+      # Forward tunnel traffic out toward the host. Per-netns — the host's own
+      # ip_forward=1 does NOT carry over into the container.
+      - net.ipv4.ip_forward=1

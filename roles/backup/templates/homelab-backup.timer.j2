@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/backup) — do not edit on the host.
+[Unit]
+Description=Nightly homelab off-site backup
+Documentation=file:///srv/backup/README
+
+[Timer]
+OnCalendar={{ backup_oncalendar }}
+# Spreads load and avoids hammering S3 at a round hour.
+RandomizedDelaySec={{ backup_randomized_delay_sec }}
+# The box is not 24/7: without this, a run missed while it was off is skipped
+# silently and you lose a day with nothing saying so. RPO is 24h, so catching up
+# at boot is exactly what we want.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

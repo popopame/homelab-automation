@@ -1,0 +1,19 @@
+---
+# handlers file for grocy
+#
+# The Grocy APP needs no handler: it's configured via env + its own /config volume
+# (owned by the container); compose/image/env changes are reconciled by the "Deploy
+# grocy stack" task (docker_compose_v2 state: present).
+#
+# The MCP SIDECAR does need one: it bind-mounts a single Ansible-managed config file
+# (/app/mcp-grocy.yaml) and reads it ONCE at startup, so a tool-allowlist change that
+# doesn't alter the compose file must restart the sidecar to take effect. Scoped to
+# just grocy-mcp; the restart re-resolves the single-file bind mount to the freshly
+# rendered inode (the mosquitto/frigate pattern — safe because we restart rather than
+# rely on an in-process file watch).
+- name: Restart grocy-mcp
+  community.docker.docker_compose_v2:
+    project_src: "{{ grocy_docker_compose_dir }}"
+    state: restarted
+    services:
+      - "{{ grocy_mcp_container_name }}"

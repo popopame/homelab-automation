@@ -1,0 +1,105 @@
+---
+# defaults file for securo
+
+securo_docker_compose_dir: /srv/securo
+
+# File ownership and permissions (mirrors the other service roles).
+# The dir + compose.yaml use this restrictive mode — compose carries secrets, so
+# "other" must not be able to read it (0771 = no read for world).
+securo_file_owner: root
+securo_file_group: admin
+securo_file_mode: '0771'
+
+# --- Images ---------------------------------------------------------------
+# Upstream ships :latest; this repo pins for reproducible deploys. Bump
+# securo_image_version to the release you want — NOTE the GHCR image tags drop the
+# git release's "v" prefix (release v0.13.7 -> image tag 0.13.7).
+securo_backend_image: ghcr.io/securo-finance/securo-backend
+securo_frontend_image: ghcr.io/securo-finance/securo-frontend
+# backend + frontend release in lockstep and share this one tag; Renovate tracks
+# the backend repo and the frontend rides the same bump.
+# renovate: datasource=docker depName=ghcr.io/securo-finance/securo-backend
+securo_image_version: "0.13.10"
+securo_db_image: pgvector/pgvector       # Postgres + pgvector (agent embeddings need it).
+# renovate: datasource=docker depName=pgvector/pgvector versioning=regex:^pg(?<major>\d+)$
+securo_db_image_version: pg16
+securo_redis_image: redis
+# renovate: datasource=docker depName=redis
+securo_redis_image_version: 7-alpine
+
+securo_restart_policy: unless-stopped
+
+# --- Published host ports -------------------------------------------------
+securo_frontend_port: 3000               # web UI    -> container :8080
+securo_backend_port: 8000                # FastAPI   -> container :8000
+
+# Internal URL the frontend's nginx uses to proxy /api/ to the backend (same compose
+# network; `backend` is the service name, re-resolved at request time via Docker DNS).
+# REQUIRED — the frontend image crash-loops without it. Not the host-published port.
+securo_frontend_backend_url: "http://backend:8000"
+
+# Host LAN IP — used to reach the LiteLLM stack over its published port.
+securo_host_ip: "{{ homelab_host_ip }}"
+
+# Public origin the browser hits — used for CORS and to build the OAuth redirect.
+# Served via Traefik over HTTPS (Let's Encrypt) so Enable Banking accepts the redirect;
+# `securo_public_host` is the shared var (group_vars/all/vars.yml). Access Securo here,
+# NOT at http://<host>:3000 (that port stays published as a direct/debug fallback).
+securo_frontend_url: "https://{{ securo_public_host }}"
+
+# --- Core secrets (sourced from the encrypted vault) ----------------------
+# SECRET_KEY signs sessions/tokens — REQUIRED. Generate: openssl rand -hex 32.
+securo_secret_key: ""
+
+# --- Database (internal only; the port is NOT published) ------------------
+securo_db_name: securo
+securo_db_user: securo
+securo_db_password: ""
+
+# --- AI agents ------------------------------------------------------------
+# The LIVE provider/model is configured in the UI (Settings -> AI Agents). The
+# values below only seed sensible defaults and start the mcp-server container.
+securo_agents_enabled: true
+securo_litellm_port: 4000
+# Published on the LAN IP (not loopback) so the Hermes container can reach it
+# cross-stack — every call still needs a backend-minted JWT, and the Hermes side
+# egress-allows exactly this ip:port (roles/hermes). Set back to
+# "127.0.0.1:8765" to retract it to host-local only.
+securo_mcp_publish: "{{ securo_host_ip }}:8765"
+
+# JWT secret the backend uses to mint tokens for the built-in MCP server.
+# REQUIRED when agents are enabled. Generate: openssl rand -hex 32.
+securo_agents_mcp_jwt_secret: ""
+
+# Pre-seed an OpenAI-compatible provider pointing at your LiteLLM gateway (a
+# separate compose stack, reached via the host's published :4000). The provider
+# literal mirrors Securo's embedding one ("openai_compatible"); if the UI rejects
+# it, just add the provider by hand under Settings -> AI Agents.
+securo_agents_default_provider: openai_compatible
+securo_agents_default_model: mistral-small
+securo_agents_openai_compat_base_url: "http://{{ securo_host_ip }}:{{ securo_litellm_port }}/v1"
+# Reuse the LiteLLM master key already in the vault (no new secret needed).
+securo_agents_openai_compat_api_key: ""
+
+# Embeddings: 'native' downloads a sentence-transformers model into a volume on
+# first run (no external dependency, no extra LLM spend).
+securo_agents_embedding_provider: native
+securo_agents_embedding_model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+
+# --- Bank sync: Enable Banking (European PSD2) ----------------------------
+# File import (OFX/QIF/CAMT/CSV) always works; this adds live European bank sync.
+# The app ID is an identifier (non-secret); the PEM private key is a vault secret.
+securo_enable_banking_enabled: false
+securo_enable_banking_app_id: ""
+securo_enable_banking_api_url: https://api.enablebanking.com
+securo_enable_banking_private_key_file: /app/secrets/enable_banking_private.pem
+securo_enable_banking_private_key: ""
+securo_enable_banking_oauth_redirect_uri: "{{ securo_frontend_url }}/oauth/callback"
+
+# --- FX / multi-currency (optional) ---------------------------------------
+# openexchangerates.org app id; empty = FX conversion disabled.
+securo_openexchangerates_app_id: ""
+securo_fx_sync_mode: on_demand
+
+# Brazilian treasury-bond lookup — off (not relevant to this setup).
+securo_tesouro_direto_enabled: false

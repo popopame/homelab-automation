@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: operator
+  description: Deploy Homebox (self-hosted home inventory) with docker compose
+  min_ansible_version: "2.14"
+  galaxy_tags:
+    - homebox
+    - inventory
+    - docker
+
+dependencies: []

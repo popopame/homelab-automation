@@ -1,0 +1,16 @@
+---
+# handlers file for securo
+#
+# Image / port / env (incl. secret) changes live in compose.yaml and are already
+# reconciled by the "Deploy securo stack" task, so the compose template gets no notify.
+# This handler exists ONLY for the bind-mounted Enable Banking PEM, whose content change
+# compose can't detect. It restarts just the app containers that read the key (the bank
+# sync runs in the backend + celery), not db/redis/frontend/mcp.
+- name: Restart securo
+  community.docker.docker_compose_v2:
+    project_src: "{{ securo_docker_compose_dir }}"
+    state: restarted
+    services:
+      - backend
+      - celery-worker
+      - celery-beat

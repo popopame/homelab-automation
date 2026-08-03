@@ -1,0 +1,26 @@
+# Focus — a tiny self-hosted website blocker, rendered from roles/focus. Runs the
+# single stdlib-only app (app.py) on a plain python:3.12-slim image (no build step):
+# the script is bind-mounted read-only and executed directly; state lives in a bind-
+# mounted ./data dir. The published port binds to the LAN IP only. It reaches Pi-hole's
+# FTL API over the host LAN IP (cross-stack, separate compose project) using the
+# password from focus.env.
+services:
+  {{ focus_container_name }}:
+    image: {{ focus_image }}:{{ focus_image_version }}
+    container_name: {{ focus_container_name }}
+    restart: {{ focus_restart_policy }}
+    command: ["python", "-u", "/app/app.py"]
+    env_file:
+      - focus.env
+    ports:
+      - "{{ focus_host_ip }}:{{ focus_port }}:{{ focus_port }}"
+    volumes:
+      # The app itself (read-only) and its persistent state (curated list + live
+      # session end-time, so a restart resumes the timer instead of dropping the block).
+      - {{ focus_docker_compose_dir }}/app.py:/app/app.py:ro
+      - {{ focus_docker_compose_dir }}/data:/data
+    # Light hardening, same posture as the other single-container stacks.
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 128

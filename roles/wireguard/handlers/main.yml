@@ -1,0 +1,13 @@
+---
+# handlers file for wireguard
+#
+# wg0.conf is a bind-mounted config file the compose definition can't see, so
+# (per the repo convention) its template task notifies this scoped restart.
+# The compose file itself needs no handler — the deploy task reconciles it.
+
+- name: Restart wireguard
+  community.docker.docker_compose_v2:
+    project_src: "{{ wireguard_docker_compose_dir }}"
+    state: restarted
+    services:
+      - wireguard
