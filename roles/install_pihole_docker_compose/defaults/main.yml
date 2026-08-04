@@ -3,13 +3,13 @@
 
 pihole_container_name: pihole
 
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 pihole_container_image: pihole/pihole
 
 # NOTE: pin to a specific tag for reproducibility. Mind that Pi-hole v6 renamed
 # several env vars (e.g. WEBPASSWORD -> FTLCONF_webserver_api_password); make sure
 # the compose template matches whichever tag you pick.
-# renovate: datasource=docker depName=pihole/pihole
-pihole_container_image_version: "2026.07.2"
+pihole_container_image_version: "{{ homelab_image_catalog.services.pihole.image | regex_replace('^.*:', '') }}"
 
 pihole_container_restart_policy: unless-stopped
 pihole_timezone: UTC

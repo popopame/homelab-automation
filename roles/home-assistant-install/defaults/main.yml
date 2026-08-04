@@ -9,12 +9,12 @@ home_assistant_file_group: admin
 home_assistant_file_mode: '0771'
 
 # Container configuration
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 home_assistant_container_name: home-assistant
 home_assistant_container_image: ghcr.io/home-assistant/home-assistant
 # Pin a real calver release (e.g. 2025.12.5) — NOT the rolling `stable` tag, which
-# has no "newer version" for Renovate to bump. Renovate opens an MR per new release.
-# renovate: datasource=docker depName=ghcr.io/home-assistant/home-assistant
-home_assistant_container_image_version: "2026.7.4"
+# has no "newer version" for Dependabot to bump.
+home_assistant_container_image_version: "{{ homelab_image_catalog.services['home-assistant'].image | regex_replace('^.*:', '') }}"
 home_assistant_container_restart_policy: unless-stopped
 home_assistant_timezone: UTC
 
@@ -25,8 +25,7 @@ home_assistant_devices:
 # MQTT container configuration
 mqtt_container_image: eclipse-mosquitto
 # Pin a real release (e.g. 2.0.22) — NOT the rolling `latest` tag, so the version
-# is reproducible and Renovate can open an MR when a newer one ships.
-# renovate: datasource=docker depName=eclipse-mosquitto
-mqtt_container_image_version: "2.0.22"
+# is reproducible and Dependabot can open a PR when a newer one ships.
+mqtt_container_image_version: "{{ homelab_image_catalog.services.mosquitto.image | regex_replace('^.*:', '') }}"
 mqtt_container_restart_policy: unless-stopped
 mqtt_container_port: 1883

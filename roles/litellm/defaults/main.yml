@@ -14,13 +14,12 @@ litellm_file_mode: '0771'
 litellm_config_file_mode: '0644'
 
 # Image. Pin a real release tag (`vX.Y.Z`) for reproducible deploys — NOT the
-# rolling `main-stable`, which drifts and gives Renovate nothing to bump. Upstream
+# rolling `main-stable`, which drifts and gives Dependabot nothing to bump. Upstream
 # stopped publishing per-version `main-vX.Y.Z` tags; the plain `vX.Y.Z` release
-# tags are byte-identical to the stable image and form a clean lineage Renovate
-# tracks (one MR per new release).
+# tags are byte-identical to the stable image and form a clean update lineage.
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 litellm_image: ghcr.io/berriai/litellm
-# renovate: datasource=docker depName=ghcr.io/berriai/litellm
-litellm_image_version: "v1.93.0"
+litellm_image_version: "{{ homelab_image_catalog.services.litellm.image | regex_replace('^.*:', '') }}"
 
 litellm_container_name: litellm
 litellm_restart_policy: unless-stopped
@@ -61,8 +60,7 @@ litellm_models:
 litellm_enable_db: true
 
 litellm_db_image: postgres
-# renovate: datasource=docker depName=postgres
-litellm_db_image_version: "16"          # Debian-based image: postgres user is uid 999.
+litellm_db_image_version: "{{ homelab_image_catalog.services['litellm-postgres'].image | regex_replace('^.*:', '') }}"  # Debian-based image: postgres user is uid 999.
 litellm_db_container_name: litellm-db
 litellm_db_name: litellm
 litellm_db_user: litellm

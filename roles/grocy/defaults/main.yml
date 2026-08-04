@@ -22,9 +22,9 @@ grocy_file_group: admin
 grocy_file_mode: '0771'
 
 # --- Grocy app (LinuxServer.io image) -----------------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 grocy_image: lscr.io/linuxserver/grocy
-# renovate: datasource=docker depName=linuxserver/grocy
-grocy_image_version: "4.6.0"
+grocy_image_version: "{{ homelab_image_catalog.services.grocy.image | regex_replace('^.*:', '') }}"
 grocy_container_name: grocy
 grocy_restart_policy: unless-stopped
 
@@ -60,8 +60,7 @@ grocy_barcode_lookup_plugin: OpenFoodFactsBarcodeLookupPlugin
 # mcp_servers.grocy `tools.include` (read + shopping-list writes only), Codex
 # via .mcp.json gets the full toolset.
 grocy_mcp_image: ghcr.io/miguelangel-nubla/mcp-grocy
-# renovate: datasource=docker depName=ghcr.io/miguelangel-nubla/mcp-grocy
-grocy_mcp_image_version: "v2.6.0"
+grocy_mcp_image_version: "{{ homelab_image_catalog.services['grocy-mcp'].image | regex_replace('^.*:', '') }}"
 grocy_mcp_container_name: grocy-mcp
 grocy_mcp_port: 8766
 grocy_mcp_path: /mcp

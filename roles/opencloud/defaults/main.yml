@@ -44,9 +44,9 @@ opencloud_puid: 1000
 opencloud_pgid: 1000
 
 # --- OpenCloud app ------------------------------------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 opencloud_image: opencloudeu/opencloud-rolling
-# renovate: datasource=docker depName=opencloudeu/opencloud-rolling
-opencloud_image_version: "7.3.0"
+opencloud_image_version: "{{ homelab_image_catalog.services.opencloud.image | regex_replace('^.*:', '') }}"
 opencloud_container_name: opencloud
 opencloud_restart_policy: unless-stopped
 

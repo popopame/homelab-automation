@@ -9,10 +9,10 @@ frigate_file_group: admin
 frigate_file_mode: '0771'
 
 # Container image. Pin a real release (e.g. 0.16.3) for reproducibility — NOT the
-# rolling `stable` tag, which has no "newer version" for Renovate to bump.
+# rolling `stable` tag, which has no newer version for Dependabot to bump.
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 frigate_container_image: ghcr.io/blakeblackshear/frigate
-# renovate: datasource=docker depName=ghcr.io/blakeblackshear/frigate
-frigate_container_image_version: "0.17.2"
+frigate_container_image_version: "{{ homelab_image_catalog.services.frigate.image | regex_replace('^.*:', '') }}"
 
 # Secrets — pulled from the encrypted vault (group_vars/all/vault.yml).
 frigate_rtsp_password: ""

@@ -22,9 +22,9 @@ miniflux_file_group: admin
 miniflux_file_mode: '0771'
 
 # --- Miniflux app ---------------------------------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 miniflux_image: miniflux/miniflux
-# renovate: datasource=docker depName=miniflux/miniflux
-miniflux_image_version: "2.3.2"
+miniflux_image_version: "{{ homelab_image_catalog.services.miniflux.image | regex_replace('^.*:', '') }}"
 miniflux_container_name: miniflux
 miniflux_restart_policy: unless-stopped
 
@@ -44,8 +44,7 @@ miniflux_admin_password: ""
 
 # --- Postgres (same uid-999 data-dir trap handling as roles/litellm) ------
 miniflux_db_image: postgres
-# renovate: datasource=docker depName=postgres
-miniflux_db_image_version: "16"          # Debian-based image: postgres user is uid 999.
+miniflux_db_image_version: "{{ homelab_image_catalog.services['miniflux-postgres'].image | regex_replace('^.*:', '') }}"  # Debian-based image: postgres user is uid 999.
 miniflux_db_container_name: miniflux-db
 miniflux_db_name: miniflux
 miniflux_db_user: miniflux
@@ -69,12 +68,10 @@ miniflux_mcp_image: miniflux-mcp-bridge
 miniflux_mcp_image_version: "1"
 
 # Upstream bases for the build, pinned by DIGEST (both publish only :latest, so a
-# tag pin wouldn't be reproducible). Renovate tracks and bumps the digests.
+# tag pin wouldn't be reproducible). Dependabot tracks and bumps the digests.
 # jwonder/miniflux-mcp = tssujt's Go server (40+ tools); binary at /root/miniflux-mcp.
-# renovate: datasource=docker depName=jwonder/miniflux-mcp
-miniflux_mcp_upstream_image: "jwonder/miniflux-mcp:latest@sha256:c48244365657276ed9a9bd55d9b2a2927eb22abf920dfb3cb64093f3d5c8a3e2"
-# renovate: datasource=docker depName=supercorp/supergateway
-miniflux_mcp_gateway_image: "supercorp/supergateway:latest@sha256:095acf4471e142553c1a5514aa5e480abbc5885d00549d4a3481cc70eac53889"
+miniflux_mcp_upstream_image: "{{ homelab_image_catalog.services['miniflux-mcp-upstream'].image }}"
+miniflux_mcp_gateway_image: "{{ homelab_image_catalog.services['miniflux-mcp-gateway'].image }}"
 
 # The bridge reaches Miniflux over the compose network by container name. The MCP
 # endpoint itself is UNAUTHENTICATED on the LAN IP — the admin creds stay

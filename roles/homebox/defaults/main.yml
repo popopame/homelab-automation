@@ -25,9 +25,9 @@ homebox_file_group: admin
 homebox_file_mode: '0771'
 
 # --- Homebox app --------------------------------------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 homebox_image: ghcr.io/sysadminsmedia/homebox
-# renovate: datasource=docker depName=ghcr.io/sysadminsmedia/homebox
-homebox_image_version: "0.26.2"
+homebox_image_version: "{{ homelab_image_catalog.services.homebox.image | regex_replace('^.*:', '') }}"
 homebox_container_name: homebox
 homebox_restart_policy: unless-stopped
 

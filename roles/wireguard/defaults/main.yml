@@ -28,9 +28,9 @@ wireguard_file_mode: '0771'
 
 # Image. Pin to a specific build for reproducible deploys — check
 # https://github.com/linuxserver/docker-wireguard/releases for newer tags.
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 wireguard_image: lscr.io/linuxserver/wireguard
-# renovate: datasource=docker depName=lscr.io/linuxserver/wireguard versioning=loose
-wireguard_image_version: 1.0.20260223
+wireguard_image_version: "{{ homelab_image_catalog.services.wireguard.image | regex_replace('^.*:', '') }}"
 
 wireguard_container_name: wireguard
 wireguard_restart_policy: unless-stopped

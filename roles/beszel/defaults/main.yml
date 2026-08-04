@@ -9,12 +9,11 @@ beszel_file_group: admin
 beszel_file_mode: '0771'
 
 # Images. Pin the versions for reproducibility.
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 beszel_hub_image: henrygd/beszel
-# renovate: datasource=docker depName=henrygd/beszel
-beszel_hub_image_version: "0.18.7"
+beszel_hub_image_version: "{{ homelab_image_catalog.services['beszel-hub'].image | regex_replace('^.*:', '') }}"
 beszel_agent_image: henrygd/beszel-agent
-# renovate: datasource=docker depName=henrygd/beszel-agent
-beszel_agent_image_version: "0.18.7"
+beszel_agent_image_version: "{{ homelab_image_catalog.services['beszel-agent'].image | regex_replace('^.*:', '') }}"
 
 beszel_hub_container_name: beszel
 beszel_agent_container_name: beszel-agent
