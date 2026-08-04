@@ -274,8 +274,8 @@
 # Static stdlib-python script (no secrets, no config baked in — it reads the JSON
 # config + token file at runtime). Root-owned so the agent runs but can't edit it.
 - name: Install the oc OpenCloud helper (on the agent's PATH)
-  ansible.builtin.copy:
-    src: oc
+  ansible.builtin.template:
+    src: oc.j2
     dest: "{{ hermes_docker_compose_dir }}/data/.local/bin/oc"
     owner: root
     group: root
