@@ -18,7 +18,7 @@ services:
   grocy-mcp:
     image: ghcr.io/miguelangel-nubla/mcp-grocy:v2.6.0
   hermes:
-    image: nousresearch/hermes-agent:v2026.7.20
+    image: nousresearch/hermes-agent:v2026.7.30
   home-assistant:
     image: ghcr.io/home-assistant/home-assistant:2026.7.4
   homebox:
