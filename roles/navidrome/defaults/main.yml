@@ -36,9 +36,9 @@ navidrome_pgid: 1000
 navidrome_tz: UTC
 
 # --- Navidrome app ------------------------------------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 navidrome_image: deluan/navidrome
-# renovate: datasource=docker depName=deluan/navidrome
-navidrome_image_version: "0.63.2"
+navidrome_image_version: "{{ homelab_image_catalog.services.navidrome.image | regex_replace('^.*:', '') }}"
 navidrome_container_name: navidrome
 navidrome_restart_policy: unless-stopped
 

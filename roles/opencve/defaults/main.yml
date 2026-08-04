@@ -33,7 +33,6 @@ opencve_file_mode: '0771'
 # is checked out at the same ref so the Dockerfiles/compose/config match the build.
 # Must be >= 2.0.0 (the official install.sh refuses v0/v1).
 opencve_repository: https://github.com/opencve/opencve.git
-# renovate: datasource=github-releases depName=opencve/opencve
 opencve_version: v3.0.0
 
 opencve_restart_policy: on-failure
@@ -62,8 +61,9 @@ opencve_csrf_trusted_origins:
 opencve_host_ip: "{{ homelab_host_ip }}"
 
 # --- Postgres (internal only; port NOT published) ------------------------------
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 opencve_postgres_user: opencve
-opencve_postgres_version: "15"
+opencve_postgres_version: "{{ homelab_image_catalog.services['opencve-postgres'].image | regex_replace('^.*:', '') }}"
 opencve_postgres_password: ""
 
 # --- Django --------------------------------------------------------------------

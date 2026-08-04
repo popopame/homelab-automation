@@ -14,18 +14,16 @@ securo_file_mode: '0771'
 # Upstream ships :latest; this repo pins for reproducible deploys. Bump
 # securo_image_version to the release you want — NOTE the GHCR image tags drop the
 # git release's "v" prefix (release v0.13.7 -> image tag 0.13.7).
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 securo_backend_image: ghcr.io/securo-finance/securo-backend
 securo_frontend_image: ghcr.io/securo-finance/securo-frontend
-# backend + frontend release in lockstep and share this one tag; Renovate tracks
+# backend + frontend release in lockstep and share this one tag; Dependabot tracks
 # the backend repo and the frontend rides the same bump.
-# renovate: datasource=docker depName=ghcr.io/securo-finance/securo-backend
-securo_image_version: "0.13.10"
+securo_image_version: "{{ homelab_image_catalog.services['securo-backend'].image | regex_replace('^.*:', '') }}"
 securo_db_image: pgvector/pgvector       # Postgres + pgvector (agent embeddings need it).
-# renovate: datasource=docker depName=pgvector/pgvector versioning=regex:^pg(?<major>\d+)$
-securo_db_image_version: pg16
+securo_db_image_version: "{{ homelab_image_catalog.services['securo-postgres'].image | regex_replace('^.*:', '') }}"
 securo_redis_image: redis
-# renovate: datasource=docker depName=redis
-securo_redis_image_version: 7-alpine
+securo_redis_image_version: "{{ homelab_image_catalog.services['securo-redis'].image | regex_replace('^.*:', '') }}"
 
 securo_restart_policy: unless-stopped
 

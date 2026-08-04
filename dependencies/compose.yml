@@ -1,0 +1,57 @@
+# Canonical public image versions for the Ansible roles.
+#
+# This is a valid Docker Compose manifest so GitHub Dependabot can update image
+# tags. It is a dependency catalog only and must not be deployed.
+# Dependabot suppresses digest-only changes for an unchanged tag, so the two
+# latest@sha256 build bases below still require manual digest refreshes.
+services:
+  beszel-hub:
+    image: henrygd/beszel:0.18.7
+  beszel-agent:
+    image: henrygd/beszel-agent:0.18.7
+  focus:
+    image: python:3.14-slim
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:0.17.2
+  grocy:
+    image: lscr.io/linuxserver/grocy:4.6.0
+  grocy-mcp:
+    image: ghcr.io/miguelangel-nubla/mcp-grocy:v2.6.0
+  hermes:
+    image: nousresearch/hermes-agent:v2026.7.20
+  home-assistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.7.4
+  homebox:
+    image: ghcr.io/sysadminsmedia/homebox:0.26.2
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.93.0
+  litellm-postgres:
+    image: postgres:16
+  miniflux:
+    image: miniflux/miniflux:2.3.2
+  miniflux-postgres:
+    image: postgres:16
+  miniflux-mcp-upstream:
+    image: jwonder/miniflux-mcp:latest@sha256:c48244365657276ed9a9bd55d9b2a2927eb22abf920dfb3cb64093f3d5c8a3e2
+  miniflux-mcp-gateway:
+    image: supercorp/supergateway:latest@sha256:095acf4471e142553c1a5514aa5e480abbc5885d00549d4a3481cc70eac53889
+  mosquitto:
+    image: eclipse-mosquitto:2.0.22
+  navidrome:
+    image: deluan/navidrome:0.63.2
+  opencloud:
+    image: opencloudeu/opencloud-rolling:7.3.0
+  opencve-postgres:
+    image: postgres:15
+  pihole:
+    image: pihole/pihole:2026.07.2
+  securo-backend:
+    image: ghcr.io/securo-finance/securo-backend:0.13.10
+  securo-postgres:
+    image: pgvector/pgvector:pg16
+  securo-redis:
+    image: redis:7-alpine
+  traefik:
+    image: traefik:v3.7
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:1.0.20260223

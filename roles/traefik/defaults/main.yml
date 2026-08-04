@@ -16,9 +16,9 @@ traefik_file_group: admin
 traefik_file_mode: '0771'
 
 # Image. Pin the version for reproducible deploys.
+homelab_image_catalog: "{{ lookup('ansible.builtin.file', role_path ~ '/../../dependencies/compose.yml') | from_yaml }}"
 traefik_image: traefik
-# renovate: datasource=docker depName=traefik
-traefik_image_version: v3.7
+traefik_image_version: "{{ homelab_image_catalog.services.traefik.image | regex_replace('^.*:', '') }}"
 traefik_container_name: traefik
 traefik_restart_policy: unless-stopped
 
