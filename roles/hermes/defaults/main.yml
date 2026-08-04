@@ -265,6 +265,8 @@ hermes_email_home_address: admin@example.com
 hermes_himalaya_enabled: true
 hermes_himalaya_account_name: agent
 hermes_himalaya_display_name: Automation agent
+hermes_himalaya_folder_comment: Mailbox folder aliases.
+hermes_mailbox_description: configured account
 hermes_himalaya_version: "1.1.0"
 hermes_himalaya_sha256: "9b18796d2da11c01847ebea1943ea464352dd019814d2318e1819c5e99c54063"
 

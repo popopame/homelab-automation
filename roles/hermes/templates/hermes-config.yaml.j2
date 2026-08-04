@@ -74,7 +74,7 @@ mcp_servers:
 {% if hermes_miniflux_mcp_enabled %}
   # Miniflux RSS MCP (roles/miniflux bridge). No auth header — the endpoint is
   # LAN-unauthenticated (the Miniflux admin creds stay server-side in the bridge).
-  # `tools.include` = READ + mark-as-read curation only: agent can browse and
+  # `tools.include` = READ + mark-as-read curation only: {{ homelab_agent_name | default('agent') }} can browse and
   # summarize the newsfeed and clear the unread queue, but NOT add/remove feeds or
   # categories, touch users / API keys, or flush history (those tools exist on the
   # server — 43 total — but are deliberately withheld here).
@@ -111,12 +111,12 @@ mcp_servers:
 {% if hermes_grocy_mcp_enabled | bool %}
   # Grocy household-ERP MCP (roles/grocy sidecar). No auth header — the endpoint is
   # LAN-unauthenticated (the Grocy API key stays server-side in the sidecar).
-  # `tools.include` = READ + shopping-list curation only: agent can read stock,
+  # `tools.include` = READ + shopping-list curation only: {{ homelab_agent_name | default('agent') }} can read stock,
   # products, price history, recipes, the meal plan and chores/tasks/batteries, and
   # add/remove/update shopping-list items — but NOT consume/purchase/adjust/transfer
   # stock, cook or complete recipes, execute chores, charge batteries, manage users,
   # or hit the generic dev-API passthrough (system_dev_*). Those tools exist on the
-  # server but are deliberately withheld here (Codex's .mcp.json gets them all).
+  # server but are deliberately withheld here ({{ homelab_operator_name | default('Codex') }}'s .mcp.json gets them all).
   grocy:
     url: "{{ hermes_grocy_mcp_url }}"
     tools:

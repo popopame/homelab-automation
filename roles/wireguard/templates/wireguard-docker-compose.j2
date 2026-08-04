@@ -18,7 +18,7 @@ services:
       # Read-only view of the host's kernel modules so the container can
       # modprobe wireguard (in-kernel data plane; no userspace fallback).
       - /lib/modules:/lib/modules:ro
-    # LAN IP binding; the edge-router forwarding rule targets this.
+    # LAN IP binding (hermes precedent); {{ wireguard_forwarding_description }}.
     ports:
       - "{{ wireguard_host_ip }}:{{ wireguard_port }}:{{ wireguard_port }}/udp"
     sysctls:

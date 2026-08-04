@@ -74,7 +74,7 @@ services:
 {% endif %}
 {% if hermes_email_enabled %}
 
-      # The agent's own mailbox (agent@example.com, Gandi) — native email
+      # The agent's own mailbox ({{ hermes_mailbox_description }}) — native email
       # platform: polls IMAP, replies via SMTP. Sender allowlist mirrors the
       # Discord one; EMAIL_ALLOW_ALL_USERS deliberately left at its off default.
       EMAIL_ADDRESS: "{{ hermes_email_address }}"

@@ -3,7 +3,7 @@
 # name — the DB port is intentionally NOT published (like roles/litellm). The MCP
 # bridge reaches the app the same way and re-exposes the (stdio-only) Miniflux MCP
 # server as a streamable-HTTP endpoint on {{ miniflux_mcp_port }}{{ miniflux_mcp_path }}
-# for Hermes/agent and Codex. Both published ports bind to the LAN IP only.
+# for Hermes/{{ homelab_agent_name | default('agent') }} and {{ homelab_operator_name | default('Codex') }}. Both published ports bind to the LAN IP only.
 services:
   {{ miniflux_container_name }}:
     image: {{ miniflux_image }}:{{ miniflux_image_version }}

@@ -4,7 +4,7 @@
 #
 # mcp-grocy is default-DENY: without this file it enables ZERO tools. So this file is
 # the server-side safety boundary for the LAN-UNAUTHENTICATED MCP endpoint on
-# :{{ grocy_mcp_port }} — it bounds BOTH consumers (agent via Hermes and Codex
+# :{{ grocy_mcp_port }} — it bounds BOTH consumers ({{ homelab_agent_name | default('agent') }} via Hermes and {{ homelab_operator_name | default('Codex') }}
 # via .mcp.json). Only the tools listed below are exposed; every other mcp-grocy tool
 # (stock mutations, cooking, chore/battery execution, undo, label printing, and the
 # arbitrary-API passthrough system_dev_*) stays disabled. Edit the list in

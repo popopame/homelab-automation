@@ -77,3 +77,6 @@ wireguard_client_keepalive: 25
 # To add a peer: generate a keypair, add a vault entry + a block here with the
 # next free IP, redeploy. To revoke one: delete its block, redeploy.
 wireguard_peers: []
+
+# Comment-only description of the private edge forwarding arrangement.
+wireguard_forwarding_description: the edge-router forwarding rule targets this

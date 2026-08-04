@@ -1,7 +1,7 @@
 # Grocy (groceries & household ERP) plus its MCP sidecar, rendered from
 # roles/grocy. The MCP sidecar reaches Grocy over the compose network by container
 # name and re-exposes Grocy's REST API as a streamable-HTTP MCP endpoint on
-# {{ grocy_mcp_port }}{{ grocy_mcp_path }} for Hermes/agent and Codex. Both
+# {{ grocy_mcp_port }}{{ grocy_mcp_path }} for Hermes/{{ homelab_agent_name | default('agent') }} and {{ homelab_operator_name | default('Codex') }}. Both
 # published ports bind to the LAN IP only. The sidecar is omitted until the Grocy
 # API key exists (minted in the UI on first run — see the role README).
 services:
