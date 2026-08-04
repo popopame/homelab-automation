@@ -2,6 +2,7 @@
 
 - name: Base server provisioning
   hosts: homelab_servers
+  become: true
   tags: base
   tasks:
     - name: Update apt cache
@@ -47,6 +48,7 @@
 
 - name: Install Docker
   hosts: homelab_servers
+  become: true
   tags: docker
   roles:
     - docker_install

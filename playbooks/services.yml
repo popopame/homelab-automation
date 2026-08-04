@@ -2,6 +2,7 @@
 
 - name: Install pihole
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - pihole
@@ -10,6 +11,7 @@
 
 - name: Install frigate
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - frigate
@@ -18,6 +20,7 @@
 
 - name: Install home-assistant
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - home-assistant
@@ -26,6 +29,7 @@
 
 - name: Install beszel monitoring
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - beszel
@@ -34,6 +38,7 @@
 
 - name: Install litellm proxy
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - litellm
@@ -42,6 +47,7 @@
 
 - name: Install miniflux RSS aggregator
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - miniflux
@@ -50,6 +56,7 @@
 
 - name: Install grocy household ERP
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - grocy
@@ -58,6 +65,7 @@
 
 - name: Install homebox home inventory
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - homebox
@@ -66,6 +74,7 @@
 
 - name: Install securo finance manager
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - securo
@@ -74,6 +83,7 @@
 
 - name: Install focus website blocker
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - focus
@@ -82,6 +92,7 @@
 
 - name: Install traefik reverse proxy
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - traefik
@@ -90,6 +101,7 @@
 
 - name: Install hermes agent
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - hermes
@@ -98,6 +110,7 @@
 
 - name: Install wireguard vpn
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - wireguard
@@ -106,6 +119,7 @@
 
 - name: Install opencve cve alerting
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - opencve
@@ -115,6 +129,7 @@
 
 - name: Install navidrome music streaming
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - navidrome
@@ -123,6 +138,7 @@
 
 - name: Install opencloud file sync and share
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - opencloud
@@ -134,6 +150,7 @@
 # from-scratch build every stack exists before the first backup can run.
 - name: Install nightly off-site backup
   hosts: homelab_servers
+  become: true
   tags:
     - services
     - backup
