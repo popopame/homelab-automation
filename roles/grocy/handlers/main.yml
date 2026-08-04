@@ -17,3 +17,4 @@
     state: restarted
     services:
       - "{{ grocy_mcp_container_name }}"
+  when: not ansible_check_mode

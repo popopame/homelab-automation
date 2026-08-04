@@ -11,3 +11,4 @@
     state: restarted
     services:
       - wireguard
+  when: not ansible_check_mode

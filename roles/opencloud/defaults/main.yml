@@ -16,6 +16,10 @@
 # disk-layout note in CLAUDE.md. Its config + data are NOT reproducible from the
 # repo (accounts, files, and the init-generated secrets); back them up.
 
+# First deployment initializes persistent data and secrets, so require an
+# explicit inventory opt-in instead of deploying from public defaults.
+opencloud_enabled: false
+
 opencloud_docker_compose_dir: /srv/opencloud
 
 # Config (/etc/opencloud — holds the init-generated opencloud.yaml with all secrets)

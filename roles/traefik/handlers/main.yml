@@ -12,3 +12,4 @@
     state: restarted
     services:
       - traefik          # compose service name (literal in the compose template)
+  when: not ansible_check_mode

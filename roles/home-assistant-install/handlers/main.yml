@@ -11,6 +11,7 @@
     state: restarted
     services:
       - mqtt
+  when: not ansible_check_mode
 
 # configuration.yaml is read only at startup, so changes to the Ansible-managed
 # http block (trusted_proxies) need a restart — scoped to home-assistant only.
@@ -20,3 +21,4 @@
     state: restarted
     services:
       - home-assistant
+  when: not ansible_check_mode

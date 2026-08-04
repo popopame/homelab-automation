@@ -1,7 +1,7 @@
 ---
 
 - name: Base server provisioning
-  hosts: homelab
+  hosts: homelab_servers
   tags: base
   tasks:
     - name: Update apt cache
@@ -46,7 +46,7 @@
       loop: "{{ admin_users }}"
 
 - name: Install Docker
-  hosts: homelab
+  hosts: homelab_servers
   tags: docker
   roles:
     - docker_install

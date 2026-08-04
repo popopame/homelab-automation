@@ -13,6 +13,7 @@
     state: restarted
     services:
       - webserver
+  when: not ansible_check_mode
 
 - name: Restart opencve nginx
   community.docker.docker_compose_v2:
@@ -20,6 +21,7 @@
     state: restarted
     services:
       - nginx
+  when: not ansible_check_mode
 
 - name: Restart opencve airflow
   community.docker.docker_compose_v2:
@@ -29,3 +31,4 @@
       - airflow-webserver
       - airflow-scheduler
       - airflow-worker
+  when: not ansible_check_mode

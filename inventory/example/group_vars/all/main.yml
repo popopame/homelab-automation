@@ -1,0 +1,21 @@
+---
+user: admin
+admin_users: [admin]
+homelab_host_ip: 192.0.2.10
+homelab_domain: home.example
+public_domain: example.com
+securo_public_host: securo.example.com
+traefik_docker_subnet: 172.30.0.0/16
+
+# Safe-by-default examples. Supply required secrets via an encrypted inventory
+# file or another Ansible secret backend.
+focus_clients: []
+frigate_cameras: {}
+wireguard_peers: []
+traefik_acme_enabled: false
+hermes_discord_enabled: false
+hermes_email_enabled: false
+hermes_soul_content: ""
+backup_enabled: false
+opencve_enabled: false
+opencloud_enabled: false

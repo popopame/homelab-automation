@@ -5,8 +5,8 @@
 inventory/*
 !inventory/example/
 !inventory/example/**
-host_vars/
-group_vars/
+/host_vars/
+/group_vars/
 *.pem
 *.key
 id_*

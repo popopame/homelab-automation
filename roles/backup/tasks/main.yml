@@ -54,6 +54,21 @@
 
 # --- restic binary (pinned + checksummed; the himalaya pattern) -----------------
 
+- name: Inspect the downloaded restic archive
+  ansible.builtin.stat:
+    path: "{{ backup_dir }}/restic-{{ backup_restic_version }}.bz2"
+    checksum_algorithm: sha256
+  register: backup_restic_archive
+  when: backup_enabled
+
+- name: Report restic archive drift during check mode
+  ansible.builtin.debug:
+    msg: The pinned restic archive would be downloaded.
+  changed_when: >-
+    not backup_restic_archive.stat.exists or
+    backup_restic_archive.stat.checksum != backup_restic_sha256
+  when: backup_enabled and ansible_check_mode
+
 - name: Download restic release (version + checksum pinned)
   ansible.builtin.get_url:
     url: "https://github.com/restic/restic/releases/download/v{{ backup_restic_version }}/restic_{{ backup_restic_version }}_linux_amd64.bz2"
@@ -62,7 +77,7 @@
     owner: root
     group: root
     mode: '0644'
-  when: backup_enabled
+  when: backup_enabled and not ansible_check_mode
 
 # Versioned target + `creates:` → idempotent, and a version bump re-extracts
 # instead of silently keeping the old binary.

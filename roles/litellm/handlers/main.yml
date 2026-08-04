@@ -12,3 +12,4 @@
     state: restarted
     services:
       - litellm
+  when: not ansible_check_mode

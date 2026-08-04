@@ -14,3 +14,4 @@
       - backend
       - celery-worker
       - celery-beat
+  when: not ansible_check_mode

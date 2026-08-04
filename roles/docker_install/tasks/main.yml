@@ -18,11 +18,35 @@
     state: directory
     mode: '0755'
 
+- name: Inspect the installed Docker apt key
+  ansible.builtin.stat:
+    path: /etc/apt/keyrings/docker.asc
+    checksum_algorithm: sha1
+  register: docker_apt_key_file
+
+- name: Fetch the Docker apt key in memory during check mode
+  ansible.builtin.uri:
+    url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+    return_content: true
+  check_mode: false
+  changed_when: false
+  register: docker_apt_key_probe
+  when: ansible_check_mode
+
+- name: Report Docker apt key drift during check mode
+  ansible.builtin.debug:
+    msg: Docker apt key would be updated.
+  changed_when: >-
+    not docker_apt_key_file.stat.exists or
+    docker_apt_key_file.stat.checksum != (docker_apt_key_probe.content | hash('sha1'))
+  when: ansible_check_mode
+
 - name: Add Docker apt GPG key (armored)
   ansible.builtin.get_url:
     url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
     dest: /etc/apt/keyrings/docker.asc
     mode: '0644'
+  when: not ansible_check_mode
 
 - name: Add Docker apt repository
   ansible.builtin.apt_repository:

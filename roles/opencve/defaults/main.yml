@@ -10,6 +10,9 @@
 # repo's conventions (rendered config, declarative compose lifecycle, vault secrets).
 # See README.md for the divergences and the one-time data-bootstrap runbook.
 
+# Heavy, credentialed service: inventories must opt in explicitly.
+opencve_enabled: false
+
 opencve_docker_compose_dir: /srv/opencve
 # The upstream repo is cloned here — it is the docker BUILD CONTEXT and also holds
 # the config files the compose bind-mounts (docker/.env, web/opencve/conf/*,

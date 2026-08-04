@@ -5,3 +5,4 @@
   community.docker.docker_compose_v2:
     project_src: "{{ frigate_docker_compose_dir }}"
     state: restarted
+  when: not ansible_check_mode
