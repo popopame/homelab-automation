@@ -28,7 +28,7 @@ services:
   litellm-postgres:
     image: postgres:16
   miniflux:
-    image: miniflux/miniflux:2.3.2
+    image: miniflux/miniflux:2.3.3
   miniflux-postgres:
     image: postgres:16
   miniflux-mcp-upstream:
