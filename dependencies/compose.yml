@@ -24,7 +24,7 @@ services:
   homebox:
     image: ghcr.io/sysadminsmedia/homebox:0.26.2
   litellm:
-    image: ghcr.io/berriai/litellm:v1.94.1
+    image: ghcr.io/berriai/litellm:v1.95.0
   litellm-postgres:
     image: postgres:16
   miniflux:
