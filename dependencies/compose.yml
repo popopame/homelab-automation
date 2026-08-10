@@ -40,7 +40,7 @@ services:
   navidrome:
     image: deluan/navidrome:0.63.2
   opencloud:
-    image: opencloudeu/opencloud-rolling:7.3.0
+    image: opencloudeu/opencloud-rolling:7.4.0
   opencve-postgres:
     image: postgres:15
   pihole:
