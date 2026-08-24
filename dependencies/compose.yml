@@ -46,7 +46,7 @@ services:
   pihole:
     image: pihole/pihole:2026.07.2
   securo-backend:
-    image: ghcr.io/securo-finance/securo-backend:0.13.11
+    image: ghcr.io/securo-finance/securo-backend:0.14.3
   securo-postgres:
     image: pgvector/pgvector:pg16
   securo-redis:
