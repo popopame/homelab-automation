@@ -32,7 +32,7 @@ services:
   miniflux-postgres:
     image: postgres:16
   miniflux-mcp-upstream:
-    image: jwonder/miniflux-mcp:latest@sha256:c48244365657276ed9a9bd55d9b2a2927eb22abf920dfb3cb64093f3d5c8a3e2
+    image: jwonder/miniflux-mcp:latest@sha256:19eeea47118e3d1696638729b229f9a84f467ba45d4f04805bcf29dd623cc2d8
   miniflux-mcp-gateway:
     image: supercorp/supergateway:latest@sha256:095acf4471e142553c1a5514aa5e480abbc5885d00549d4a3481cc70eac53889
   mosquitto:
