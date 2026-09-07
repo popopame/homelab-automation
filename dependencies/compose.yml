@@ -6,7 +6,7 @@
 # latest@sha256 build bases below still require manual digest refreshes.
 services:
   beszel-hub:
-    image: henrygd/beszel:0.18.7
+    image: henrygd/beszel:0.19.0
   beszel-agent:
     image: henrygd/beszel-agent:0.18.7
   focus:
